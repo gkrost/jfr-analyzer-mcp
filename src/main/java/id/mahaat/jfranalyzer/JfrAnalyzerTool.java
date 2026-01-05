@@ -12,10 +12,10 @@ public class JfrAnalyzerTool {
         this.analysisService = analysisService;
     }
 
-    @Tool(description = "Get method sampler data from jfr file")
-    String methodSampler(
+    @Tool(description = "Get full report of jfr file")
+    String getReport(
             @ToolArg(description = "Absolute path of the jfr file") String jfrFilePath) throws Exception {
         IItemCollection recording = analysisService.loadRecording(jfrFilePath);
-        return analysisService.findHotMethods(recording);
+        return analysisService.getFullReport(recording);
     }
 }
