@@ -1,5 +1,6 @@
 package id.mahaat.jfranalyzer;
 
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.jboss.logging.Logger;
 import org.openjdk.jmc.common.item.IItemCollection;
@@ -12,15 +13,21 @@ import org.openjdk.jmc.flightrecorder.rules.Severity;
 import org.openjdk.jmc.flightrecorder.rules.TypedResult;
 import org.openjdk.jmc.flightrecorder.rules.util.RulesToolkit;
 
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import id.mahaat.jfranalyzer.query.JfrQueryService;
+import id.mahaat.jfranalyzer.query.RecordingCache;
 
 @Singleton
 public class JfrAnalysisService {
@@ -29,7 +36,31 @@ public class JfrAnalysisService {
 
     private static final int DEFAULT_EVIDENCE_TOP = 5;
 
-    private final JfrQueryService queries = new JfrQueryService();
+    private static final Set<String> SIGNAL_RULES = Set.of(
+            "Exceptions",
+            "Allocations.class",
+            "Allocations.thread",
+            "LongGcPause");
+
+    private static final Pattern SIGNAL_NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
+
+    private final RecordingCache<RecordingSource.Loaded> recordings;
+
+    private final JfrQueryService queries;
+
+    public JfrAnalysisService() {
+        this(new RecordingCache<>());
+    }
+
+    @Inject
+    public JfrAnalysisService(RecordingStore store) {
+        this(store.cache());
+    }
+
+    JfrAnalysisService(RecordingCache<RecordingSource.Loaded> recordings) {
+        this.recordings = recordings;
+        this.queries = new JfrQueryService(recordings);
+    }
 
     // JMC 9.1.1 Severity.getLimit(): WARNING=75, INFO=25, OK=0, NA=-1, IGNORE=-3.
     // Enum ordinal is NA, OK, INFO, WARNING, IGNORE and is not used; IGNORE would sort as most severe.
@@ -39,11 +70,30 @@ public class JfrAnalysisService {
             .thenComparing(Kept::ruleId);
 
     public IItemCollection loadRecording(String filePath) throws RecordingProblem {
-        return RecordingSource.load(filePath).items();
+        return openRecording(filePath).items();
     }
 
     public RecordingSource.Loaded openRecording(String filePath) throws RecordingProblem {
-        return RecordingSource.load(filePath);
+        if (filePath == null) {
+            return RecordingSource.load(filePath);
+        }
+        final RecordingCache.Key key;
+        try {
+            key = RecordingSource.cacheKey(Path.of(filePath));
+        } catch (RecordingProblem | InvalidPathException exception) {
+            return RecordingSource.load(filePath);
+        }
+        try {
+            return recordings.load(key, () -> {
+                try {
+                    return RecordingSource.load(filePath);
+                } catch (RecordingProblem problem) {
+                    throw new CachedLoadFailed(problem);
+                }
+            });
+        } catch (CachedLoadFailed failed) {
+            throw failed.problem();
+        }
     }
 
     public String getFullReport(IItemCollection items) throws RecordingProblem {
@@ -58,6 +108,13 @@ public class JfrAnalysisService {
     public String report(IItemCollection items, List<String> warnings, String minSeverity, Boolean includeIgnored,
             Boolean compact, Boolean redact, Long fromMillis, Long toMillis, String format, Integer evidenceTop,
             Integer maxChars) throws RecordingProblem {
+        return report(items, warnings, minSeverity, includeIgnored, compact, redact, fromMillis, toMillis, format,
+                evidenceTop, maxChars, null, null);
+    }
+
+    public String report(IItemCollection items, List<String> warnings, String minSeverity, Boolean includeIgnored,
+            Boolean compact, Boolean redact, Long fromMillis, Long toMillis, String format, Integer evidenceTop,
+            Integer maxChars, String from, String to) throws RecordingProblem {
         Severity minimum = parseMinSeverity(minSeverity);
         boolean includeIgnoredResults = Boolean.TRUE.equals(includeIgnored);
         boolean compactReport = compact == null || compact;
@@ -73,15 +130,17 @@ public class JfrAnalysisService {
         if (!"text".equals(resolvedFormat) && !"json".equals(resolvedFormat)) {
             throw new RecordingProblem("Unknown format '" + format + "'. Expected text or json.");
         }
-        IItemCollection windowed = RecordingWindow.apply(items, fromMillis, toMillis);
-        List<ReportRow> rows = select(captureAll(windowed), minimum, includeIgnoredResults, compactReport, windowed,
+        TimeBound.Window bounds = TimeBound.resolve(fromMillis, from, toMillis, to, queries.spanMillis(items));
+        IItemCollection windowed = RecordingWindow.apply(items, bounds.fromMillis(), bounds.toMillis());
+        List<Evaluation> evaluations = captureAll(windowed);
+        List<ReportRow> rows = select(evaluations, minimum, includeIgnoredResults, compactReport, windowed,
                 resolvedEvidence);
         List<String> safeWarnings = warnings == null ? List.of() : warnings;
         String rendered = "json".equals(resolvedFormat)
                 ? ReportJson.render(safeWarnings, rows, maxChars)
-                : renderText(safeWarnings, rows, compactReport, maxChars);
+                : renderText(safeWarnings, rows, signalLines(evaluations, minimum), compactReport, maxChars);
         if (redactReport) {
-            rendered = Redactor.redact(rendered);
+            rendered = Redactor.redact(rendered, RecordingIdentity.from(windowed));
         }
         return rendered;
     }
@@ -268,7 +327,49 @@ public class JfrAnalysisService {
         return rows;
     }
 
-    private static String renderText(List<String> warnings, List<ReportRow> rows, boolean compact, Integer maxChars) {
+    static List<String> signalLines(List<Evaluation> evaluations, Severity minimum) {
+        if (evaluations == null || minimum == null || minimum.getLimit() <= Severity.OK.getLimit()) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        for (Evaluation evaluation : evaluations) {
+            if (evaluation == null || evaluation.failure != null || evaluation.result == null) {
+                continue;
+            }
+            if (evaluation.result.getSeverity() != Severity.OK) {
+                continue;
+            }
+            String id = ruleId(evaluation.rule);
+            if (!SIGNAL_RULES.contains(id)) {
+                continue;
+            }
+            String summary = cleanText(ResultToolkit.populateMessage(evaluation.result, evaluation.result.getSummary(),
+                    false));
+            if (!notable(summary)) {
+                continue;
+            }
+            lines.add("  " + formatResult(evaluation.rule, evaluation.result, true));
+        }
+        lines.sort(String::compareTo);
+        return lines;
+    }
+
+    private static boolean notable(String summary) {
+        Matcher matcher = SIGNAL_NUMBER.matcher(summary);
+        while (matcher.find()) {
+            try {
+                if (Double.parseDouble(matcher.group()) > 0.0d) {
+                    return true;
+                }
+            } catch (NumberFormatException ignored) {
+                // skip a token that is not a measured value
+            }
+        }
+        return false;
+    }
+
+    private static String renderText(List<String> warnings, List<ReportRow> rows, List<String> signals, boolean compact,
+            Integer maxChars) {
         List<String> blocks = new ArrayList<>();
         for (String warning : warnings) {
             if (warning != null && !warning.isBlank()) {
@@ -277,6 +378,10 @@ public class JfrAnalysisService {
         }
         for (ReportRow row : rows) {
             blocks.add(row.text);
+        }
+        if (signals != null && !signals.isEmpty()) {
+            blocks.add("signals:");
+            blocks.addAll(signals);
         }
         String separator = compact ? "\n" : "\n\n";
         String report = String.join(separator, blocks);
@@ -439,5 +544,15 @@ public class JfrAnalysisService {
     }
 
     public record RuleSnapshot(String id, String severity, Double score, String summary) {
+    }
+
+    private static final class CachedLoadFailed extends RuntimeException {
+        private CachedLoadFailed(RecordingProblem problem) {
+            super(problem.getMessage(), problem);
+        }
+
+        private RecordingProblem problem() {
+            return (RecordingProblem) getCause();
+        }
     }
 }

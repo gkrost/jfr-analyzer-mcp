@@ -18,17 +18,18 @@ This MCP server exposes these tools:
   - `minSeverity` (optional, default `INFO`): `WARNING`, `INFO`, or `OK`. Keeps results at least this severe.
   - `includeIgnored` (optional, default `false`): when `true`, also include `NA` and `IGNORE` results
   - `compact` (optional, default `true`): one line per rule. `false` prints a block per rule and omits empty explanation or solution lines.
-  - `redact` (optional, default `true`): redact the user home path, user name, and email addresses
+  - `redact` (optional, default `true`): redact the server home and user name, the home and user name recorded in the file, generic user directories, email addresses and their `name-domain-tld` slug form, and terms from `jfr.mcp.redact.terms` or `JFR_MCP_REDACT_TERMS`
   - `fromMillis` / `toMillis` (optional): inclusive epoch-millis window applied before the rules run
+  - `from` / `to` (optional): the same window as text. Each value is epoch millis, an ISO-8601 instant, or an offset such as `+30m` from the recording start. A leading minus, such as `-15m`, counts back from the recording end. Do not pass both `from` and `fromMillis`, or both `to` and `toMillis`.
   - `format` (optional, default `text`): `text` or `json` (`id`, `severity`, `score`, `summary`, `evidence`)
   - `evidenceTop` (optional, default `5`): stacks or sites for the exception, allocation, hot-method, and I/O rules. `0` omits them.
   - `maxChars` (optional): cap the report size. JSON drops evidence and then summaries so the document stays valid.
-  - Returns, by default, one line per kept rule: `[SEVERITY] score=<n or -> <ruleId> | <rule name> | <summary>`
-- **eventTypes**: Every event type and its count, highest count first
-- **events**: Events of one type, with an optional epoch-millis window, limit, and stack depth
-- **aggregate**: Group one event type by `stack`, `thread`, or `field`, with optional numeric weight stats
-- **timeseries**: Counts (and an optional numeric sum) in time buckets
-- **compare**: Rule severity and score deltas, plus the largest per-hour event-rate deltas, between two recordings
+  - Returns, by default, one line per kept rule: `[SEVERITY] score=<n or -> <ruleId> | <rule name> | <summary>`. When the floor is above OK, a `signals:` footer lists OK exception, allocation, and long-pause rules whose summary contains a positive number.
+- **eventTypes**: Recording start, end, and duration, then every event type and its count, highest count first
+- **events**: Events of one type. `from` / `to` accept epoch millis, ISO-8601, or offsets such as `+30m`, in addition to `fromMillis` / `toMillis`. Limit and stack depth apply. Environment values, system-property values, process command lines, and JVM arguments are `<withheld>` unless `includeSensitive` is true.
+- **aggregate**: Group one event type by `stack`, `thread`, or `field`, with optional numeric weight stats. Stack grouping uses `frames=app` (default) or `frames=all`. `includePrefixes` always keeps those type prefixes; `excludePrefixes` drops them. `app` drops JDK frames and common library frames (`kotlin`, `kotlinx.coroutines`, `okhttp3`, `okio`, `io.ktor`, `org.sqlite`).
+- **timeseries**: Counts (and an optional numeric sum) in time buckets. The same `from` / `to` window as `events`. A sensitive field is rejected unless `includeSensitive` is true.
+- **compare**: Rule severity and score deltas, plus the largest per-hour event-rate deltas, between two recordings. `from` / `to` are resolved against each recording's own start and end. `getReport` and the query tools share one recording cache.
 
 A path may be one `.jfr` file or a repository directory of chunks. A missing or unreadable recording comes back as a tool error. An unfinished last chunk is skipped and named in a warning. If that chunk is the only file, the tool tells you to assemble the repository with `jfr assemble` after dropping the open chunk.
 

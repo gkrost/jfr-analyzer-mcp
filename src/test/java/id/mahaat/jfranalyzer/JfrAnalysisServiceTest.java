@@ -143,6 +143,33 @@ class JfrAnalysisServiceTest {
     }
 
     @Test
+    void signalsFooterKeepsANotableOkRuleWithoutLoweringTheDefault() {
+        JfrAnalysisService.Evaluation exceptions = evaluation(
+                "Exceptions", "Exceptions", Severity.OK, null, "135 exceptions per second", null, null);
+        JfrAnalysisService.Evaluation quiet = evaluation(
+                "LongGcPause", "Long GC Pause", Severity.OK, null, "No long pauses", null, null);
+        List<String> info = JfrAnalysisService.signalLines(List.of(exceptions, quiet), Severity.INFO);
+        assertEquals(1, info.size());
+        assertTrue(info.get(0).startsWith("  "), info.get(0));
+        assertTrue(info.get(0).contains("Exceptions"), info.get(0));
+        assertFalse(info.get(0).contains("LongGcPause"), info.get(0));
+        assertTrue(JfrAnalysisService.signalLines(List.of(exceptions), Severity.OK).isEmpty());
+        JfrAnalysisService.Evaluation zero = evaluation(
+                "Exceptions", "Exceptions", Severity.OK, null, "0 exceptions", null, null);
+        assertTrue(JfrAnalysisService.signalLines(List.of(zero), Severity.INFO).isEmpty());
+    }
+
+    @Test
+    void reportAndQueriesShareOneRecordingCache() throws Exception {
+        RecordingStore store = new RecordingStore();
+        JfrAnalysisService analysis = new JfrAnalysisService(store.cache());
+        id.mahaat.jfranalyzer.query.JfrQueryService queries = new id.mahaat.jfranalyzer.query.JfrQueryService(store.cache());
+        analysis.openRecording(RECORDING_A);
+        queries.eventTypes(RECORDING_B);
+        assertEquals(2, store.cache().size());
+    }
+
+    @Test
     void compareReportsRuleAndRateSections() throws Exception {
         JfrAnalysisService service = new JfrAnalysisService();
         CompareService compare = new CompareService(service, new id.mahaat.jfranalyzer.query.JfrQueryService());
@@ -178,7 +205,7 @@ class JfrAnalysisServiceTest {
         JfrAnalyzerTool tool = new JfrAnalyzerTool(new JfrAnalysisService());
         String missing = "src/test/resources/nonexistent.jfr";
         ToolCallException exception = assertThrows(ToolCallException.class,
-                () -> tool.getReport(missing, null, null, null, null, null, null, null, null, null));
+                () -> tool.getReport(missing, null, null, null, null, null, null, null, null, null, null, null));
         assertEquals(missing + " does not exist", exception.getMessage());
     }
 
@@ -186,7 +213,7 @@ class JfrAnalysisServiceTest {
     void getReport_unknownSeverity_usesToolCallException() throws Exception {
         JfrAnalyzerTool tool = new JfrAnalyzerTool(new JfrAnalysisService());
         ToolCallException exception = assertThrows(ToolCallException.class,
-                () -> tool.getReport(RECORDING_A, "CRITICAL", null, null, null, null, null, null, null, null));
+                () -> tool.getReport(RECORDING_A, "CRITICAL", null, null, null, null, null, null, null, null, null, null));
         assertTrue(exception.getMessage().contains("CRITICAL"));
         assertFalse(exception.getMessage().contains("-32603"));
     }
@@ -376,7 +403,7 @@ class JfrAnalysisServiceTest {
     @Test
     void getFullReport_outputFormatValidation() throws Exception {
         for (String line : defaultReport().lines().toList()) {
-            if (line.isBlank() || line.startsWith("warning:") || line.startsWith("  ")) {
+            if (line.isBlank() || line.startsWith("warning:") || line.startsWith("  ") || "signals:".equals(line)) {
                 continue;
             }
             assertTrue(line.matches(COMPACT_LINE), line);
@@ -436,7 +463,7 @@ class JfrAnalysisServiceTest {
     private static List<CompactRow> parseCompact(String report) {
         List<CompactRow> rows = new ArrayList<>();
         for (String line : report.lines().toList()) {
-            if (line.isBlank() || line.startsWith("warning:") || line.startsWith("  ")) {
+            if (line.isBlank() || line.startsWith("warning:") || line.startsWith("  ") || "signals:".equals(line)) {
                 continue;
             }
             assertTrue(line.matches(COMPACT_LINE), line);

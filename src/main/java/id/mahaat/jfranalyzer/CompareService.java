@@ -31,10 +31,15 @@ public class CompareService {
 
     public String compare(String firstPath, String secondPath, String minSeverity, Long fromMillis, Long toMillis,
             Boolean redact) throws RecordingProblem {
+        return compare(firstPath, secondPath, minSeverity, fromMillis, toMillis, redact, null, null);
+    }
+
+    public String compare(String firstPath, String secondPath, String minSeverity, Long fromMillis, Long toMillis,
+            Boolean redact, String from, String to) throws RecordingProblem {
         RecordingSource.Loaded first = analysisService.openRecording(firstPath);
         RecordingSource.Loaded second = analysisService.openRecording(secondPath);
-        IItemWindow left = window(first, fromMillis, toMillis);
-        IItemWindow right = window(second, fromMillis, toMillis);
+        IItemWindow left = window(first, fromMillis, toMillis, from, to);
+        IItemWindow right = window(second, fromMillis, toMillis, from, to);
         List<JfrAnalysisService.RuleSnapshot> leftRules = analysisService.snapshots(left.items, minSeverity);
         List<JfrAnalysisService.RuleSnapshot> rightRules = analysisService.snapshots(right.items, minSeverity);
         StringBuilder builder = new StringBuilder();
@@ -62,14 +67,16 @@ public class CompareService {
         }
         String text = builder.toString();
         if (redact == null || redact.booleanValue()) {
-            text = Redactor.redact(text);
+            text = Redactor.redact(text, RecordingIdentity.from(first.items()), RecordingIdentity.from(second.items()));
         }
         return text;
     }
 
-    private IItemWindow window(RecordingSource.Loaded loaded, Long fromMillis, Long toMillis)
+    private IItemWindow window(RecordingSource.Loaded loaded, Long fromMillis, Long toMillis, String from, String to)
             throws RecordingProblem {
-        org.openjdk.jmc.common.item.IItemCollection items = RecordingWindow.apply(loaded.items(), fromMillis, toMillis);
+        TimeBound.Window bounds = TimeBound.resolve(fromMillis, from, toMillis, to, queryService.spanMillis(loaded.items()));
+        org.openjdk.jmc.common.item.IItemCollection items = RecordingWindow.apply(loaded.items(), bounds.fromMillis(),
+                bounds.toMillis());
         return new IItemWindow(items, queryService.spanMillis(items));
     }
 
@@ -152,21 +159,28 @@ public class CompareService {
 
     private static Map<String, Long> counts(String eventTypes) {
         Map<String, Long> counts = new HashMap<>();
-        boolean header = true;
         for (String line : eventTypes.split("\\R")) {
             if (line.isBlank()) {
                 continue;
             }
-            if (header) {
-                header = false;
-                continue;
-            }
             String[] parts = line.split("\t", 2);
-            if (parts.length == 2) {
+            if (parts.length == 2 && isCount(parts[0])) {
                 counts.put(parts[1], Long.valueOf(parts[0]));
             }
         }
         return counts;
+    }
+
+    private static boolean isCount(String text) {
+        if (text.isEmpty()) {
+            return false;
+        }
+        for (int index = 0; index < text.length(); index++) {
+            if (!Character.isDigit(text.charAt(index))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<String> union(Map<String, Long> left, Map<String, Long> right) {
