@@ -9,7 +9,8 @@
   "ix-r3": "Internxt daemon, Zulu 27, paused with 606 uploads pending (20 MB)",
   "missing": "a path that does not exist",
   "repo-dir": "a JFR disk repository directory (chunk files of a JVM that died)",
-  "open-chunk": "the unfinished last chunk of that repository"
+  "open-chunk": "the unfinished last chunk of that repository",
+  "plain-dir": "a directory that holds no JFR chunk"
  },
  "scenarios": [
   {
@@ -100,9 +101,9 @@
   },
   {
    "id": "E02",
-   "title": "A repository directory is a tool error with a message",
+   "title": "A directory without recordings is a tool error with a message",
    "tool": "getReport",
-   "role": "repo-dir",
+   "role": "plain-dir",
    "args": {},
    "checks": [
     {
@@ -380,20 +381,22 @@
   },
   {
    "id": "G11",
-   "title": "TLS per poll: JDK security frames reachable in stack aggregation",
+   "title": "TLS per poll: JDK security packages visible, inclusive per package",
    "tool": "aggregate",
    "role": "od-r3",
    "args": {
     "type": "jdk.ExecutionSample",
-    "groupBy": "stack",
-    "depth": 12,
-    "top": 10
+    "groupBy": "package",
+    "frames": "all",
+    "depth": 2,
+    "top": 15
    },
    "checks": [
     {
-     "name": "sun.security frames visible (needs a library/JDK frame option)",
-     "kind": "contains",
-     "pattern": "sun\\.security|SSLSocket|ssl"
+     "name": "sun.security in the top 15 packages",
+     "kind": "in_top_lines",
+     "pattern": "sun\\.security",
+     "n": 16
     }
    ]
   },
