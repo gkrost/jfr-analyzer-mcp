@@ -1,0 +1,800 @@
+package id.mahaat.jfranalyzer.query;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+
+import jakarta.inject.Singleton;
+
+import org.openjdk.jmc.common.IMCFrame;
+import org.openjdk.jmc.common.IMCMethod;
+import org.openjdk.jmc.common.IMCStackTrace;
+import org.openjdk.jmc.common.IMCThread;
+import org.openjdk.jmc.common.IMCType;
+import org.openjdk.jmc.common.item.IAccessorKey;
+import org.openjdk.jmc.common.item.IItem;
+import org.openjdk.jmc.common.item.IItemCollection;
+import org.openjdk.jmc.common.item.IItemIterable;
+import org.openjdk.jmc.common.item.IMemberAccessor;
+import org.openjdk.jmc.common.item.IType;
+import org.openjdk.jmc.common.item.ItemFilters;
+import org.openjdk.jmc.common.unit.ContentType;
+import org.openjdk.jmc.common.unit.IQuantity;
+import org.openjdk.jmc.common.unit.KindOfQuantity;
+import org.openjdk.jmc.common.unit.UnitLookup;
+import org.openjdk.jmc.flightrecorder.CouldNotLoadRecordingException;
+import org.openjdk.jmc.flightrecorder.JfrAttributes;
+import org.openjdk.jmc.flightrecorder.JfrLoaderToolkit;
+
+import org.jboss.logging.Logger;
+
+@Singleton
+public class JfrQueryService {
+
+    private static final Logger LOG = Logger.getLogger(JfrQueryService.class);
+
+    private static final int DEFAULT_LIMIT = 20;
+    private static final int MAX_LIMIT = 200;
+    private static final int DEFAULT_DEPTH = 8;
+    private static final int MAX_DEPTH = 64;
+    private static final int DEFAULT_TOP = 10;
+    private static final int MAX_TOP = 100;
+    private static final int DEFAULT_BUCKET_SECONDS = 60;
+    private static final int MAX_BUCKET_SECONDS = 86400;
+    private static final int MAX_EVENT_LINE = 500;
+    private static final int MAX_INLINE_BYTES = 64;
+
+    private static final String[] JDK_PREFIXES = {
+            "java.",
+            "javax.",
+            "jdk.",
+            "sun.",
+            "com.sun.",
+            "org.openjdk."
+    };
+
+    private static final Set<String> NUMERIC_CONTENT_IDS = numericContentIds();
+
+    private final RecordingCache<IItemCollection> recordings;
+
+    public JfrQueryService() {
+        this(new RecordingCache<>());
+    }
+
+    JfrQueryService(RecordingCache<IItemCollection> recordings) {
+        this.recordings = Objects.requireNonNull(recordings, "recordings");
+    }
+
+    public String eventTypes(String jfrFilePath) {
+        IItemCollection items = load(jfrFilePath);
+        Map<String, Long> counts = new HashMap<>();
+        long total = 0L;
+        for (IItemIterable iterable : items) {
+            IType<IItem> itemType = iterable.getType();
+            if (itemType == null || itemType.getIdentifier() == null) {
+                continue;
+            }
+            long count = iterable.getItemCount();
+            counts.merge(itemType.getIdentifier(), Long.valueOf(count), Long::sum);
+            total += count;
+        }
+        List<Map.Entry<String, Long>> rows = new ArrayList<>(counts.entrySet());
+        Comparator<Map.Entry<String, Long>> byCountDesc = Comparator
+                .comparingLong((Map.Entry<String, Long> entry) -> entry.getValue().longValue())
+                .reversed();
+        rows.sort(byCountDesc.thenComparing(Map.Entry::getKey));
+        StringBuilder builder = new StringBuilder();
+        builder.append("events\t").append(total).append('\n');
+        for (Map.Entry<String, Long> row : rows) {
+            builder.append(row.getValue().longValue()).append('\t').append(row.getKey()).append('\n');
+        }
+        return builder.toString();
+    }
+
+    public String events(String jfrFilePath, String type, Long fromMillis, Long toMillis, Integer limit, Integer depth) {
+        int resolvedLimit = bound(limit, DEFAULT_LIMIT, MAX_LIMIT, "limit");
+        int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
+        validateWindow(fromMillis, toMillis);
+        IItemCollection items = ofType(load(jfrFilePath), type);
+        StringBuilder builder = new StringBuilder();
+        int emitted = 0;
+        for (IItemIterable iterable : items) {
+            if (emitted >= resolvedLimit) {
+                break;
+            }
+            IType<IItem> itemType = iterable.getType();
+            List<FieldReader> itemFields = readers(itemType);
+            IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
+            for (IItem item : iterable) {
+                if (emitted >= resolvedLimit) {
+                    break;
+                }
+                Long epoch = startEpoch(startAccessor, item);
+                if (!withinWindow(epoch, fromMillis, toMillis)) {
+                    continue;
+                }
+                long stamp = epoch == null ? 0L : epoch.longValue();
+                builder.append(formatEvent(stamp, item, itemFields, resolvedDepth));
+                builder.append('\n');
+                emitted++;
+            }
+        }
+        return builder.toString();
+    }
+
+    public String aggregate(String jfrFilePath, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis) {
+        GroupMode mode = parseGroupBy(groupBy);
+        String groupFieldName = validateGroupField(mode, field);
+        String weightName = blankToNull(weightField);
+        int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
+        int resolvedTop = bound(top, DEFAULT_TOP, MAX_TOP, "top");
+        validateWindow(fromMillis, toMillis);
+        IItemCollection items = ofType(load(jfrFilePath), type);
+        Map<String, Group> groups = new HashMap<>();
+        for (IItemIterable iterable : items) {
+            IType<IItem> itemType = iterable.getType();
+            List<FieldReader> itemFields = readers(itemType);
+            FieldReader groupField = null;
+            if (mode == GroupMode.FIELD) {
+                groupField = findReader(itemFields, groupFieldName);
+                if (groupField == null) {
+                    throw new QueryException("Unknown field: " + groupFieldName);
+                }
+            }
+            FieldReader weightReader = null;
+            if (weightName != null) {
+                weightReader = findReader(itemFields, weightName);
+                if (weightReader == null) {
+                    throw new QueryException("Unknown field: " + weightName);
+                }
+                requireNumeric(weightReader);
+            }
+            IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
+            IMemberAccessor<IMCStackTrace, IItem> stackAccessor = JfrAttributes.EVENT_STACKTRACE.getAccessor(itemType);
+            IMemberAccessor<IMCThread, IItem> threadAccessor = JfrAttributes.EVENT_THREAD.getAccessor(itemType);
+            for (IItem item : iterable) {
+                Long epoch = startEpoch(startAccessor, item);
+                if (!withinWindow(epoch, fromMillis, toMillis)) {
+                    continue;
+                }
+                String key = groupKey(mode, item, resolvedDepth, groupField, stackAccessor, threadAccessor);
+                Group group = groups.computeIfAbsent(key, Group::new);
+                group.count++;
+                if (weightReader != null) {
+                    Double value = weight(weightReader, item);
+                    if (value != null) {
+                        group.weights.add(value);
+                    }
+                }
+            }
+        }
+        return formatGroups(groups, weightName != null, resolvedTop);
+    }
+
+    public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
+            Long toMillis) {
+        int resolvedBucket = boundBucket(bucketSeconds);
+        String fieldName = blankToNull(field);
+        validateWindow(fromMillis, toMillis);
+        IItemCollection items = ofType(load(jfrFilePath), type);
+        long bucketMillis = resolvedBucket * 1000L;
+        Map<Long, Bucket> buckets = new TreeMap<>();
+        for (IItemIterable iterable : items) {
+            IType<IItem> itemType = iterable.getType();
+            FieldReader valueField = null;
+            if (fieldName != null) {
+                valueField = findReader(readers(itemType), fieldName);
+                if (valueField == null) {
+                    throw new QueryException("Unknown field: " + fieldName);
+                }
+                requireNumeric(valueField);
+            }
+            IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
+            for (IItem item : iterable) {
+                Long epoch = startEpoch(startAccessor, item);
+                if (!withinWindow(epoch, fromMillis, toMillis)) {
+                    continue;
+                }
+                long stamp = epoch == null ? 0L : epoch.longValue();
+                long bucketStart = Math.floorDiv(stamp, bucketMillis) * bucketMillis;
+                Bucket bucket = buckets.computeIfAbsent(Long.valueOf(bucketStart), ignored -> new Bucket());
+                bucket.count++;
+                if (valueField != null) {
+                    Double value = weight(valueField, item);
+                    if (value != null) {
+                        bucket.sum += value.doubleValue();
+                    }
+                }
+            }
+        }
+        StringBuilder builder = new StringBuilder();
+        for (Map.Entry<Long, Bucket> entry : buckets.entrySet()) {
+            builder.append(entry.getKey().longValue()).append('\t').append(entry.getValue().count);
+            if (fieldName != null) {
+                builder.append('\t').append(formatNumber(entry.getValue().sum));
+            }
+            builder.append('\n');
+        }
+        return builder.toString();
+    }
+
+    private IItemCollection load(String filePath) {
+        Path path = resolveReadableFile(filePath);
+        try {
+            return recordings.load(path, JfrQueryService::readRecording);
+        } catch (QueryException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw new QueryException("Failed to load JFR recording: " + messageOf(exception), exception);
+        }
+    }
+
+    private static IItemCollection readRecording(Path path) {
+        try {
+            LOG.debugf("Reading JFR events from %s", path);
+            return JfrLoaderToolkit.loadEvents(path.toFile());
+        } catch (IOException | CouldNotLoadRecordingException exception) {
+            LOG.warnf(exception, "Failed to load JFR recording %s", path);
+            throw new QueryException("Failed to load JFR recording: " + messageOf(exception), exception);
+        }
+    }
+
+    private static Path resolveReadableFile(String filePath) {
+        if (filePath == null || filePath.isBlank()) {
+            throw new QueryException("JFR file path is required");
+        }
+        final Path path;
+        try {
+            path = Path.of(filePath);
+        } catch (InvalidPathException exception) {
+            throw new QueryException("Invalid JFR file path: " + filePath, exception);
+        }
+        if (!Files.exists(path)) {
+            throw new QueryException("JFR file does not exist: " + filePath);
+        }
+        if (Files.isDirectory(path)) {
+            throw new QueryException("JFR path is a directory: " + filePath);
+        }
+        if (!Files.isRegularFile(path)) {
+            throw new QueryException("JFR path is not a file: " + filePath);
+        }
+        if (!Files.isReadable(path)) {
+            throw new QueryException("JFR file is not readable: " + filePath);
+        }
+        return path;
+    }
+
+    private static IItemCollection ofType(IItemCollection items, String type) {
+        if (type == null || type.isBlank()) {
+            throw new QueryException("Event type is required");
+        }
+        boolean known = false;
+        for (IItemIterable iterable : items) {
+            IType<IItem> itemType = iterable.getType();
+            if (itemType != null && type.equals(itemType.getIdentifier())) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            throw new QueryException("Unknown event type: " + type);
+        }
+        return items.apply(ItemFilters.type(type));
+    }
+
+    private static String formatEvent(long epochMillis, IItem item, List<FieldReader> itemFields, int depth) {
+        StringBuilder line = new StringBuilder();
+        line.append(epochMillis);
+        for (FieldReader reader : itemFields) {
+            String rendered = renderValue(reader.read(item), depth);
+            if (rendered == null) {
+                continue;
+            }
+            line.append(" | ").append(reader.name).append('=').append(rendered);
+        }
+        return cap(line.toString(), MAX_EVENT_LINE);
+    }
+
+    private static String formatGroups(Map<String, Group> groups, boolean weighted, int top) {
+        List<Group> ranked = new ArrayList<>(groups.values());
+        ranked.sort((left, right) -> compareGroups(left, right, weighted));
+        StringBuilder builder = new StringBuilder();
+        if (weighted) {
+            builder.append("count\tsum\tmax\tp50\tp90\tp99\tkey\n");
+        } else {
+            builder.append("count\tkey\n");
+        }
+        int limit = Math.min(top, ranked.size());
+        for (int index = 0; index < limit; index++) {
+            Group group = ranked.get(index);
+            builder.append(group.count);
+            if (weighted) {
+                List<Double> sorted = new ArrayList<>(group.weights);
+                sorted.sort(Comparator.naturalOrder());
+                builder.append('\t').append(formatNumber(sum(sorted)));
+                builder.append('\t').append(formatNumber(max(sorted)));
+                builder.append('\t').append(formatNumber(nearestRank(sorted, 50.0d)));
+                builder.append('\t').append(formatNumber(nearestRank(sorted, 90.0d)));
+                builder.append('\t').append(formatNumber(nearestRank(sorted, 99.0d)));
+            }
+            builder.append('\t').append(group.key).append('\n');
+        }
+        return builder.toString();
+    }
+
+    private static int compareGroups(Group left, Group right, boolean weighted) {
+        int comparison;
+        if (weighted) {
+            comparison = Double.compare(sum(right.weights), sum(left.weights));
+        } else {
+            comparison = Long.compare(right.count, left.count);
+        }
+        if (comparison != 0) {
+            return comparison;
+        }
+        return left.key.compareTo(right.key);
+    }
+
+    private static String groupKey(GroupMode mode, IItem item, int depth, FieldReader groupField,
+            IMemberAccessor<IMCStackTrace, IItem> stackAccessor, IMemberAccessor<IMCThread, IItem> threadAccessor) {
+        return switch (mode) {
+            case STACK -> stackKey(stackAccessor == null ? null : stackAccessor.getMember(item), depth);
+            case THREAD -> threadKey(threadAccessor == null ? null : threadAccessor.getMember(item));
+            case FIELD -> fieldKey(groupField, item, depth);
+        };
+    }
+
+    private static String stackKey(IMCStackTrace trace, int depth) {
+        if (trace == null || trace.getFrames() == null || trace.getFrames().isEmpty()) {
+            return "(no stack)";
+        }
+        List<String> chosen = new ArrayList<>();
+        for (IMCFrame frame : trace.getFrames()) {
+            if (chosen.size() >= depth) {
+                break;
+            }
+            if (!isJdkFrame(frame)) {
+                chosen.add(formatFrame(frame));
+            }
+        }
+        if (chosen.isEmpty()) {
+            chosen.add(formatFrame(trace.getFrames().get(0)));
+        }
+        return String.join(" < ", chosen);
+    }
+
+    private static String threadKey(IMCThread thread) {
+        if (thread == null || thread.getThreadName() == null || thread.getThreadName().isBlank()) {
+            return "(no thread)";
+        }
+        return sanitize(thread.getThreadName());
+    }
+
+    private static String fieldKey(FieldReader reader, IItem item, int depth) {
+        String rendered = renderValue(reader.read(item), depth);
+        if (rendered == null || rendered.isBlank()) {
+            return "(null)";
+        }
+        return rendered;
+    }
+
+    private static String stackText(IMCStackTrace trace, int depth) {
+        if (trace == null || trace.getFrames() == null || trace.getFrames().isEmpty()) {
+            return "";
+        }
+        List<String> frames = new ArrayList<>();
+        for (IMCFrame frame : trace.getFrames()) {
+            if (frames.size() >= depth) {
+                break;
+            }
+            frames.add(formatFrame(frame));
+        }
+        return String.join(" < ", frames);
+    }
+
+    private static String formatFrame(IMCFrame frame) {
+        if (frame == null || frame.getMethod() == null) {
+            return "(unknown)";
+        }
+        IMCMethod method = frame.getMethod();
+        String owner = typeName(frame);
+        if (owner == null || owner.isBlank()) {
+            owner = "(unknown)";
+        }
+        String methodName = method.getMethodName() == null ? "(unknown)" : method.getMethodName();
+        String rendered = owner + "." + methodName;
+        Integer line = frame.getFrameLineNumber();
+        if (line != null && line.intValue() >= 0) {
+            rendered = rendered + ":" + line.intValue();
+        }
+        return sanitize(rendered);
+    }
+
+    private static boolean isJdkFrame(IMCFrame frame) {
+        String name = typeName(frame);
+        if (name == null) {
+            return false;
+        }
+        String normalized = name.replace('/', '.');
+        int array = 0;
+        while (array < normalized.length() && normalized.charAt(array) == '[') {
+            array++;
+        }
+        if (array > 0 && array < normalized.length() && normalized.charAt(array) == 'L') {
+            int end = normalized.indexOf(';', array);
+            String className = end < 0 ? normalized.substring(array + 1) : normalized.substring(array + 1, end);
+            return isJdkTypeName(className);
+        }
+        return isJdkTypeName(normalized);
+    }
+
+    private static boolean isJdkTypeName(String name) {
+        for (String prefix : JDK_PREFIXES) {
+            if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String typeName(IMCFrame frame) {
+        if (frame == null || frame.getMethod() == null || frame.getMethod().getType() == null) {
+            return null;
+        }
+        IMCType type = frame.getMethod().getType();
+        if (type.getFullName() != null && !type.getFullName().isBlank()) {
+            return type.getFullName();
+        }
+        String simple = type.getTypeName();
+        if (type.getPackage() != null && type.getPackage().getName() != null && !type.getPackage().getName().isBlank()) {
+            if (simple == null || simple.isBlank()) {
+                return type.getPackage().getName();
+            }
+            return type.getPackage().getName() + "." + simple;
+        }
+        return simple;
+    }
+
+    private static String renderValue(Object value, int depth) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof byte[] bytes) {
+            if (bytes.length > MAX_INLINE_BYTES) {
+                return null;
+            }
+            return toHex(bytes);
+        }
+        if (value instanceof IQuantity quantity) {
+            return sanitize(quantity.toString());
+        }
+        if (value instanceof IMCStackTrace trace) {
+            String text = stackText(trace, depth);
+            if (text.isEmpty()) {
+                return null;
+            }
+            return text;
+        }
+        if (value instanceof IMCThread thread) {
+            if (thread.getThreadName() == null || thread.getThreadName().isBlank()) {
+                return "(no thread)";
+            }
+            return sanitize(thread.getThreadName());
+        }
+        if (value instanceof IMCFrame frame) {
+            return formatFrame(frame);
+        }
+        if (value instanceof IMCMethod method) {
+            String owner = method.getType() == null ? "(unknown)" : method.getType().getFullName();
+            String methodName = method.getMethodName() == null ? "(unknown)" : method.getMethodName();
+            return sanitize((owner == null ? "(unknown)" : owner) + "." + methodName);
+        }
+        if (value instanceof IMCType type) {
+            return type.getFullName() == null ? null : sanitize(type.getFullName());
+        }
+        return sanitize(String.valueOf(value));
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder builder = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            int unsigned = value & 0xFF;
+            builder.append(Character.forDigit(unsigned >>> 4, 16));
+            builder.append(Character.forDigit(unsigned & 0x0F, 16));
+        }
+        return builder.toString();
+    }
+
+    private static String sanitize(String value) {
+        return value.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ');
+    }
+
+    private static List<FieldReader> readers(IType<IItem> type) {
+        List<FieldReader> readers = new ArrayList<>();
+        if (type == null) {
+            return readers;
+        }
+        for (IAccessorKey<?> key : type.getAccessorKeys().keySet()) {
+            String name = key.getIdentifier();
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            IMemberAccessor<Object, IItem> accessor = memberAccessor(type, key);
+            if (accessor == null) {
+                continue;
+            }
+            readers.add(new FieldReader(name, accessor, key.getContentType()));
+        }
+        readers.sort(Comparator.comparing(reader -> reader.name));
+        return readers;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static IMemberAccessor<Object, IItem> memberAccessor(IType<IItem> type, IAccessorKey<?> key) {
+        return type.getAccessor((IAccessorKey<Object>) key);
+    }
+
+    private static FieldReader findReader(List<FieldReader> readers, String name) {
+        for (FieldReader reader : readers) {
+            if (reader.name.equals(name)) {
+                return reader;
+            }
+        }
+        return null;
+    }
+
+    private static void requireNumeric(FieldReader reader) {
+        if (!isNumeric(reader.contentType)) {
+            throw new QueryException("Field is not numeric: " + reader.name);
+        }
+    }
+
+    private static boolean isNumeric(ContentType<?> contentType) {
+        if (contentType == null) {
+            return false;
+        }
+        if (contentType instanceof KindOfQuantity<?>) {
+            return true;
+        }
+        String identifier = contentType.getIdentifier();
+        return identifier != null && NUMERIC_CONTENT_IDS.contains(identifier);
+    }
+
+    private static Double weight(FieldReader reader, IItem item) {
+        Object raw = reader.read(item);
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof IQuantity quantity) {
+            return Double.valueOf(quantity.doubleValue());
+        }
+        if (raw instanceof Number number) {
+            return Double.valueOf(number.doubleValue());
+        }
+        throw new QueryException("Field is not numeric: " + reader.name);
+    }
+
+    private static Long startEpoch(IMemberAccessor<IQuantity, IItem> startAccessor, IItem item) {
+        if (startAccessor == null) {
+            return null;
+        }
+        IQuantity start = startAccessor.getMember(item);
+        if (start == null) {
+            return null;
+        }
+        return Long.valueOf(start.clampedLongValueIn(UnitLookup.EPOCH_MS));
+    }
+
+    private static boolean withinWindow(Long epoch, Long fromMillis, Long toMillis) {
+        if (epoch == null) {
+            return fromMillis == null && toMillis == null;
+        }
+        if (fromMillis != null && epoch.longValue() < fromMillis.longValue()) {
+            return false;
+        }
+        if (toMillis != null && epoch.longValue() > toMillis.longValue()) {
+            return false;
+        }
+        return true;
+    }
+
+    private static GroupMode parseGroupBy(String groupBy) {
+        if (groupBy == null || groupBy.isBlank()) {
+            throw new QueryException("groupBy is required");
+        }
+        String normalized = groupBy.trim().toLowerCase(Locale.ROOT);
+        return switch (normalized) {
+            case "stack" -> GroupMode.STACK;
+            case "thread" -> GroupMode.THREAD;
+            case "field" -> GroupMode.FIELD;
+            default -> throw new QueryException(
+                    "Unknown groupBy: " + groupBy + " (expected stack, thread, or field)");
+        };
+    }
+
+    private static String validateGroupField(GroupMode mode, String field) {
+        String name = blankToNull(field);
+        if (mode == GroupMode.FIELD) {
+            if (name == null) {
+                throw new QueryException("field is required when groupBy is field");
+            }
+            return name;
+        }
+        if (name != null) {
+            throw new QueryException("field is only valid when groupBy is field");
+        }
+        return null;
+    }
+
+    private static void validateWindow(Long fromMillis, Long toMillis) {
+        if (fromMillis != null && toMillis != null && fromMillis.longValue() > toMillis.longValue()) {
+            throw new QueryException("fromMillis is after toMillis");
+        }
+    }
+
+    private static int bound(Integer value, int defaultValue, int max, String name) {
+        int resolved = value == null ? defaultValue : value.intValue();
+        if (resolved < 1 || resolved > max) {
+            throw new QueryException(name + " must be between 1 and " + max);
+        }
+        return resolved;
+    }
+
+    private static int boundBucket(Integer bucketSeconds) {
+        int resolved = bucketSeconds == null ? DEFAULT_BUCKET_SECONDS : bucketSeconds.intValue();
+        if (resolved < 1 || resolved > MAX_BUCKET_SECONDS) {
+            throw new QueryException("bucketSeconds must be between 1 and " + MAX_BUCKET_SECONDS);
+        }
+        return resolved;
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private static String messageOf(Throwable exception) {
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) {
+            return exception.toString();
+        }
+        return message;
+    }
+
+    private static String cap(String line, int maxChars) {
+        if (line.length() <= maxChars) {
+            return line;
+        }
+        if (maxChars <= 3) {
+            return line.substring(0, maxChars);
+        }
+        return line.substring(0, maxChars - 3) + "...";
+    }
+
+    private static double sum(List<Double> values) {
+        double total = 0.0d;
+        for (Double value : values) {
+            total += value.doubleValue();
+        }
+        return total;
+    }
+
+    private static double max(List<Double> sortedAscending) {
+        if (sortedAscending.isEmpty()) {
+            return 0.0d;
+        }
+        return sortedAscending.get(sortedAscending.size() - 1).doubleValue();
+    }
+
+    // Nearest-rank: 1-based index ceil(percentile/100 * n) into the sorted values.
+    private static double nearestRank(List<Double> sortedAscending, double percentile) {
+        int size = sortedAscending.size();
+        if (size == 0) {
+            return 0.0d;
+        }
+        int rank = (int) Math.ceil(percentile / 100.0d * size);
+        if (rank < 1) {
+            rank = 1;
+        }
+        if (rank > size) {
+            rank = size;
+        }
+        return sortedAscending.get(rank - 1).doubleValue();
+    }
+
+    private static String formatNumber(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return "0";
+        }
+        double rounded = Math.rint(value);
+        if (Double.compare(rounded, value) == 0 && rounded >= Long.MIN_VALUE && rounded <= Long.MAX_VALUE) {
+            return Long.toString((long) rounded);
+        }
+        return Double.toString(value);
+    }
+
+    private static Set<String> numericContentIds() {
+        Set<String> ids = new HashSet<>();
+        addContentId(ids, UnitLookup.NUMBER);
+        addContentId(ids, UnitLookup.TIMESPAN);
+        addContentId(ids, UnitLookup.TIMESTAMP);
+        addContentId(ids, UnitLookup.MEMORY);
+        addContentId(ids, UnitLookup.PERCENTAGE);
+        addContentId(ids, UnitLookup.FREQUENCY);
+        addContentId(ids, UnitLookup.ADDRESS);
+        addContentId(ids, UnitLookup.RAW_NUMBER);
+        addContentId(ids, UnitLookup.RAW_LONG);
+        addContentId(ids, UnitLookup.COUNT);
+        addContentId(ids, UnitLookup.INDEX);
+        addContentId(ids, UnitLookup.IDENTIFIER);
+        return Set.copyOf(ids);
+    }
+
+    private static void addContentId(Set<String> ids, ContentType<?> contentType) {
+        if (contentType != null && contentType.getIdentifier() != null) {
+            ids.add(contentType.getIdentifier());
+        }
+    }
+
+    public static final class QueryException extends RuntimeException {
+
+        public QueryException(String message) {
+            super(message);
+        }
+
+        public QueryException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    private enum GroupMode {
+        STACK,
+        THREAD,
+        FIELD
+    }
+
+    private static final class FieldReader {
+        private final String name;
+        private final IMemberAccessor<Object, IItem> accessor;
+        private final ContentType<?> contentType;
+
+        private FieldReader(String name, IMemberAccessor<Object, IItem> accessor, ContentType<?> contentType) {
+            this.name = name;
+            this.accessor = accessor;
+            this.contentType = contentType;
+        }
+
+        private Object read(IItem item) {
+            return accessor.getMember(item);
+        }
+    }
+
+    private static final class Group {
+        private final String key;
+        private long count;
+        private final List<Double> weights = new ArrayList<>();
+
+        private Group(String key) {
+            this.key = key;
+        }
+    }
+
+    private static final class Bucket {
+        private long count;
+        private double sum;
+    }
+}
