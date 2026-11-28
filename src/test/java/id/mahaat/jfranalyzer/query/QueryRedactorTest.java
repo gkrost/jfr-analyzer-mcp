@@ -1,5 +1,7 @@
 package id.mahaat.jfranalyzer.query;
 
+import id.mahaat.jfranalyzer.Redactor;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,7 +16,7 @@ class QueryRedactorTest {
         String forward = home.replace('\\', '/');
         String backward = home.replace('/', '\\');
         String input = "left=" + forward + " right=" + backward + " tail";
-        String redacted = QueryRedactor.redact(input);
+        String redacted = Redactor.redact(input);
 
         assertFalse(redacted.contains(forward), redacted);
         if (!backward.equals(forward)) {
@@ -29,7 +31,7 @@ class QueryRedactorTest {
         String name = System.getProperty("user.name");
         String input = "/srv/" + name + "/data (" + name + ") end";
         assertFalse(containsHome(input), input);
-        String redacted = QueryRedactor.redact(input);
+        String redacted = Redactor.redact(input);
 
         assertFalse(redacted.contains(name), redacted);
         assertTrue(redacted.contains("${user}"), redacted);
@@ -41,14 +43,14 @@ class QueryRedactorTest {
         String name = System.getProperty("user.name");
         String input = "xx" + name + "yy " + name + "_kept " + "pre" + name;
         assertFalse(containsHome(input), input);
-        assertEquals(input, QueryRedactor.redact(input));
+        assertEquals(input, Redactor.redact(input));
     }
 
     @Test
     void redactsEmailLikeTokens() {
         String input = "owner zzmailbox@zzexample.com end";
         assertFalse(containsHome(input), input);
-        String redacted = QueryRedactor.redact(input);
+        String redacted = Redactor.redact(input);
         assertFalse(redacted.contains("zzmailbox@zzexample.com"), redacted);
         assertTrue(redacted.contains("${email}"), redacted);
         assertFalse(redacted.contains("@"), redacted);
