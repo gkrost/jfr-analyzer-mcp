@@ -44,3 +44,4 @@ To add a scenario, add an entry to `scenarios.json` with an `id`, a `role`, the 
 | Date | Comparison | Score | Scorecard |
 |---|---|---|---|
 | 2026-11-28 | main 491a16d → PR #1 ca4210b | 5/31 → **25/31** | [2026-11-28-baseline-vs-pr1.md](2026-11-28-baseline-vs-pr1.md) |
+| 2026-11-28 | PR #2 97f7a09, PR #4 69521372, PR #4 + b16ca97 | 25/31, 28/31, **31/31** | [2026-11-28-pr2-pr4.md](2026-11-28-pr2-pr4.md) |
