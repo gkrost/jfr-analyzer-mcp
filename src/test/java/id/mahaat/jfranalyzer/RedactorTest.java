@@ -74,4 +74,12 @@ class RedactorTest {
         }
         return result;
     }
+
+    @Test
+    void redactsAnAddressSpelledAsANameButNotOrdinaryHyphenatedWords() {
+        assertEquals("telemetry-writer-${email}", Redactor.redact("telemetry-writer-jane.doe-example-com-4"));
+        assertEquals("[${email}] ok", Redactor.redact("[someone-mail-de] ok"));
+        assertEquals("kotlinx-coroutines-core", Redactor.redact("kotlinx-coroutines-core"));
+        assertEquals("request-metrics-onedrive-5", Redactor.redact("request-metrics-onedrive-5"));
+    }
 }
