@@ -116,6 +116,24 @@ class JfrQueryServiceTest {
     }
 
     @Test
+    void packageGroupingIsInclusiveAndBoundsItsDepth() {
+        String stack = service.aggregate(FIXTURE, "jdk.ExecutionSample", "stack", null, null, Integer.valueOf(64),
+                Integer.valueOf(100), null, null, null, null, null, "all", null, null);
+        String packages = service.aggregate(FIXTURE, "jdk.ExecutionSample", "package", null, null, Integer.valueOf(2),
+                Integer.valueOf(100), null, null, null, null, null, "all", null, null);
+        List<String> rows = nonBlankLines(packages);
+        assertTrue(rows.size() >= 2, packages);
+        long top = Long.parseLong(rows.get(1).split("\t")[0]);
+        // inclusive: one package (java.lang under every thread's run frame) is in nearly every stack, more than any one stack
+        assertTrue(top > Long.parseLong(nonBlankLines(stack).get(1).split("\t")[0]), packages + "\n" + stack);
+        assertTrue(rows.get(1).split("\t")[1].split("\\.").length <= 2, packages);
+        JfrQueryService.QueryException exception = assertThrows(JfrQueryService.QueryException.class,
+                () -> service.aggregate(FIXTURE, "jdk.ExecutionSample", "package", null, null, Integer.valueOf(9),
+                        null, null, null, null, null, null, "all", null, null));
+        assertTrue(exception.getMessage().contains("depth"), exception.getMessage());
+    }
+
+    @Test
     void unknownTypeThrows() {
         JfrQueryService.QueryException exception = assertThrows(JfrQueryService.QueryException.class,
                 () -> service.events(FIXTURE, "not.a.RealEventType", null, null, null, null));

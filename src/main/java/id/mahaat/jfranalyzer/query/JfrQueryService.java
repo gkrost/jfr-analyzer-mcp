@@ -225,12 +225,14 @@ public class JfrQueryService {
                 if (!withinWindow(epoch, fromMillis, toMillis)) {
                     continue;
                 }
-                String key = groupKey(mode, typeId, item, resolvedDepth, groupField, stackAccessor, threadAccessor,
-                        includeSensitive, framePolicy);
-                Group group = groups.computeIfAbsent(key, Group::new);
-                group.count++;
-                if (weightReader != null) {
-                    Double value = weight(weightReader, item);
+                List<String> keys = mode == GroupMode.PACKAGE
+                        ? packageKeys(stackAccessor == null ? null : stackAccessor.getMember(item), resolvedPackageDepth(depth), framePolicy)
+                        : List.of(groupKey(mode, typeId, item, resolvedDepth, groupField, stackAccessor, threadAccessor,
+                                includeSensitive, framePolicy));
+                Double value = weightReader == null ? null : weight(weightReader, item);
+                for (String key : keys) {
+                    Group group = groups.computeIfAbsent(key, Group::new);
+                    group.count++;
                     if (value != null) {
                         group.weights.add(value);
                     }
@@ -509,7 +511,39 @@ public class JfrQueryService {
             case STACK -> stackKey(stackAccessor == null ? null : stackAccessor.getMember(item), depth, framePolicy);
             case THREAD -> threadKey(threadAccessor == null ? null : threadAccessor.getMember(item));
             case FIELD -> fieldKey(typeId, groupField, item, depth, includeSensitive);
+            case PACKAGE -> throw new IllegalStateException("package grouping is inclusive; see packageKeys");
         };
+    }
+
+    // groupBy=package: an event counts once for every distinct package its stack passes through (inclusive), so a cost
+    // spread over many different stacks (for example TLS under sun.security) still shows its share. depth is the number
+    // of package segments kept (default 3, max 8); the frame policy decides which frames are looked at.
+    private static int resolvedPackageDepth(Integer depth) {
+        int value = depth == null ? 3 : depth.intValue();
+        if (value < 1 || value > 8) {
+            throw new QueryException("depth must be between 1 and 8 for groupBy=package");
+        }
+        return value;
+    }
+
+    private static List<String> packageKeys(IMCStackTrace trace, int segments, FramePolicy framePolicy) {
+        if (trace == null || trace.getFrames() == null || trace.getFrames().isEmpty()) {
+            return List.of("(no stack)");
+        }
+        java.util.LinkedHashSet<String> packages = new java.util.LinkedHashSet<>();
+        for (IMCFrame frame : trace.getFrames()) {
+            String typeName = typeName(frame);
+            if (typeName == null || !framePolicy.keep(typeName)) {
+                continue;
+            }
+            int lastDot = typeName.lastIndexOf('.');
+            if (lastDot <= 0) {
+                continue;
+            }
+            String[] parts = typeName.substring(0, lastDot).split("[.]");
+            packages.add(String.join(".", java.util.Arrays.copyOf(parts, Math.min(segments, parts.length))));
+        }
+        return packages.isEmpty() ? List.of("(no kept frame)") : List.copyOf(packages);
     }
 
     private static String stackKey(IMCStackTrace trace, int depth, FramePolicy framePolicy) {
@@ -748,8 +782,9 @@ public class JfrQueryService {
             case "stack" -> GroupMode.STACK;
             case "thread" -> GroupMode.THREAD;
             case "field" -> GroupMode.FIELD;
+            case "package" -> GroupMode.PACKAGE;
             default -> throw new QueryException(
-                    "Unknown groupBy: " + groupBy + " (expected stack, thread, or field)");
+                    "Unknown groupBy: " + groupBy + " (expected stack, thread, field, or package)");
         };
     }
 
@@ -893,7 +928,8 @@ public class JfrQueryService {
     private enum GroupMode {
         STACK,
         THREAD,
-        FIELD
+        FIELD,
+        PACKAGE
     }
 
     private static final class FieldReader {

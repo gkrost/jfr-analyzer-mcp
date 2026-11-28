@@ -50,7 +50,7 @@ public class JfrQueryTool {
     public String aggregate(
             @ToolArg(description = "Absolute or working-directory-relative path of the JFR file") String jfrFilePath,
             @ToolArg(description = "JFR event type id, for example jdk.ExecutionSample") String type,
-            @ToolArg(description = "Grouping: stack, thread, or field") String groupBy,
+            @ToolArg(description = "Grouping: stack, thread, field, or package (inclusive: one count per package an event's stack passes through; depth = package segments, default 3)") String groupBy,
             @ToolArg(description = "Field name to group by. Required when groupBy is field, rejected otherwise", required = false) String field,
             @ToolArg(description = "Optional numeric field to summarize with sum, max, p50, p90, and p99", required = false) String weightField,
             @ToolArg(description = "Application frames kept for stack grouping (default 8, max 64)", required = false) Integer depth,

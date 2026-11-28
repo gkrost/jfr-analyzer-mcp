@@ -36,6 +36,13 @@ public final class Redactor {
 
     private static final String EMAIL_TOKEN = "${email}";
 
+    // An address spelled as a name: a@b.com becomes a-b-com (and often a-b-com-2) in profile, folder and thread names.
+    // Matched only with a known top-level domain as the last label, so ordinary hyphenated words stay.
+    private static final Pattern EMAIL_SLUG = Pattern.compile(
+            "(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9._%+]*-(?:[A-Za-z0-9]+-){1,3}"
+                    + "(?:com|net|org|edu|gov|mil|int|io|me|co|info|biz|de|at|ch|li|lu|fr|be|nl|uk|ie|it|es|pt|pl|cz|se|no|dk|fi|eu|us|ca|au|jp)"
+                    + "(?:-[0-9]+)?(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE);
+
     private static final String TERMS_PROPERTY = "jfr.mcp.redact.terms";
 
     private static final String TERMS_ENV = "JFR_MCP_REDACT_TERMS";
@@ -101,6 +108,7 @@ public final class Redactor {
         redacted = replaceGenericHomes(redacted);
         redacted = EMAIL.matcher(redacted).replaceAll(Matcher.quoteReplacement(EMAIL_TOKEN));
         redacted = replaceSlugs(redacted, emails, EMAIL_TOKEN);
+        redacted = EMAIL_SLUG.matcher(redacted).replaceAll(Matcher.quoteReplacement(EMAIL_TOKEN));
         names.sort(Comparator.comparingInt(String::length).reversed());
         redacted = replaceSlugs(redacted, names, USER_TOKEN);
         for (String name : names) {
