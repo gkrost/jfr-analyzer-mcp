@@ -96,6 +96,26 @@ class JfrQueryServiceTest {
     }
 
     @Test
+    void offsetPastTheRecordingReturnsNoEvents() {
+        String body = service.events(FIXTURE, "jdk.ExecutionSample", null, null, Integer.valueOf(5), null, null,
+                "+10000d", null);
+        assertTrue(nonBlankLines(body).isEmpty(), body);
+    }
+
+    @Test
+    void framesAllReturnsRowsAndUnknownFramesFails() {
+        String body = service.aggregate(FIXTURE, "jdk.ExecutionSample", "stack", null, null, null, Integer.valueOf(3),
+                null, null, null, null, null, "all", null, null);
+        List<String> lines = nonBlankLines(body);
+        assertFalse(lines.isEmpty(), body);
+        assertTrue(lines.get(0).startsWith("count"), body);
+        JfrQueryService.QueryException exception = assertThrows(JfrQueryService.QueryException.class,
+                () -> service.aggregate(FIXTURE, "jdk.ExecutionSample", "stack", null, null, null, null, null, null,
+                        null, null, null, "nope", null, null));
+        assertTrue(exception.getMessage().contains("frames"), exception.getMessage());
+    }
+
+    @Test
     void unknownTypeThrows() {
         JfrQueryService.QueryException exception = assertThrows(JfrQueryService.QueryException.class,
                 () -> service.events(FIXTURE, "not.a.RealEventType", null, null, null, null));
@@ -112,13 +132,30 @@ class JfrQueryServiceTest {
     private static Map<String, Long> parseEventTypes(String text) {
         List<String> lines = nonBlankLines(text);
         assertFalse(lines.isEmpty(), text);
-        assertTrue(lines.get(0).startsWith("events\t"), text);
-        long total = Long.parseLong(lines.get(0).substring("events\t".length()).trim());
+        boolean sawStart = false;
+        boolean sawEnd = false;
+        boolean sawDuration = false;
+        int eventsIndex = -1;
+        for (int index = 0; index < lines.size(); index++) {
+            String line = lines.get(index);
+            if (line.startsWith("start\t")) {
+                sawStart = true;
+            } else if (line.startsWith("end\t")) {
+                sawEnd = true;
+            } else if (line.startsWith("duration\t")) {
+                sawDuration = true;
+            } else if (eventsIndex < 0 && line.startsWith("events\t")) {
+                eventsIndex = index;
+            }
+        }
+        assertTrue(sawStart && sawEnd && sawDuration, text);
+        assertTrue(eventsIndex >= 0, text);
+        long total = Long.parseLong(lines.get(eventsIndex).substring("events\t".length()).trim());
         Map<String, Long> counts = new LinkedHashMap<>();
         long sum = 0L;
         long previousCount = Long.MAX_VALUE;
         String previousType = "";
-        for (int index = 1; index < lines.size(); index++) {
+        for (int index = eventsIndex + 1; index < lines.size(); index++) {
             String[] parts = lines.get(index).split("\t", 2);
             assertEquals(2, parts.length, lines.get(index));
             long count = Long.parseLong(parts[0]);

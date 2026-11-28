@@ -3,6 +3,7 @@ package id.mahaat.jfranalyzer.query;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -14,6 +15,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import org.openjdk.jmc.common.IMCFrame;
@@ -34,8 +36,12 @@ import org.openjdk.jmc.common.unit.KindOfQuantity;
 import org.openjdk.jmc.common.unit.UnitLookup;
 import org.openjdk.jmc.flightrecorder.JfrAttributes;
 
+import id.mahaat.jfranalyzer.RecordingIdentity;
 import id.mahaat.jfranalyzer.RecordingProblem;
 import id.mahaat.jfranalyzer.RecordingSource;
+import id.mahaat.jfranalyzer.RecordingStore;
+import id.mahaat.jfranalyzer.Redactor;
+import id.mahaat.jfranalyzer.TimeBound;
 
 @Singleton
 public class JfrQueryService {
@@ -51,15 +57,6 @@ public class JfrQueryService {
     private static final int MAX_EVENT_LINE = 500;
     private static final int MAX_INLINE_BYTES = 64;
 
-    private static final String[] JDK_PREFIXES = {
-            "java.",
-            "javax.",
-            "jdk.",
-            "sun.",
-            "com.sun.",
-            "org.openjdk."
-    };
-
     private static final Set<String> NUMERIC_CONTENT_IDS = numericContentIds();
 
     private final RecordingCache<RecordingSource.Loaded> recordings;
@@ -68,7 +65,12 @@ public class JfrQueryService {
         this(new RecordingCache<>());
     }
 
-    JfrQueryService(RecordingCache<RecordingSource.Loaded> recordings) {
+    @Inject
+    public JfrQueryService(RecordingStore store) {
+        this(store.cache());
+    }
+
+    public JfrQueryService(RecordingCache<RecordingSource.Loaded> recordings) {
         this.recordings = Objects.requireNonNull(recordings, "recordings");
     }
 
@@ -95,6 +97,7 @@ public class JfrQueryService {
                 .reversed();
         rows.sort(byCountDesc.thenComparing(Map.Entry::getKey));
         StringBuilder builder = new StringBuilder();
+        appendSpan(builder, spanMillis(items));
         builder.append("events\t").append(total).append('\n');
         for (Map.Entry<String, Long> row : rows) {
             builder.append(row.getValue().longValue()).append('\t').append(row.getKey()).append('\n');
@@ -103,12 +106,24 @@ public class JfrQueryService {
     }
 
     public String events(String jfrFilePath, String type, Long fromMillis, Long toMillis, Integer limit, Integer depth) {
+        return events(jfrFilePath, type, fromMillis, toMillis, limit, depth, null);
+    }
+
+    public String events(String jfrFilePath, String type, Long fromMillis, Long toMillis, Integer limit, Integer depth,
+            Boolean includeSensitive) {
+        return events(jfrFilePath, type, fromMillis, toMillis, limit, depth, includeSensitive, null, null);
+    }
+
+    public String events(String jfrFilePath, String type, Long fromMillis, Long toMillis, Integer limit, Integer depth,
+            Boolean includeSensitive, String from, String to) {
         RecordingSource.Loaded loaded = open(jfrFilePath);
-        return finish(loaded, eventsIn(loaded.items(), type, fromMillis, toMillis, limit, depth));
+        TimeBound.Window window = resolveWindow(loaded.items(), fromMillis, toMillis, from, to);
+        return finish(loaded, eventsIn(loaded.items(), type, window.fromMillis(), window.toMillis(), limit, depth,
+                includeSensitive));
     }
 
     private String eventsIn(IItemCollection recording, String type, Long fromMillis, Long toMillis, Integer limit,
-            Integer depth) {
+            Integer depth, Boolean includeSensitive) {
         int resolvedLimit = bound(limit, DEFAULT_LIMIT, MAX_LIMIT, "limit");
         int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
         validateWindow(fromMillis, toMillis);
@@ -121,6 +136,7 @@ public class JfrQueryService {
             }
             IType<IItem> itemType = iterable.getType();
             List<FieldReader> itemFields = readers(itemType);
+            String typeId = itemType == null || itemType.getIdentifier() == null ? type : itemType.getIdentifier();
             IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
             for (IItem item : iterable) {
                 if (emitted >= resolvedLimit) {
@@ -131,7 +147,7 @@ public class JfrQueryService {
                     continue;
                 }
                 long stamp = epoch == null ? 0L : epoch.longValue();
-                builder.append(formatEvent(stamp, item, itemFields, resolvedDepth));
+                builder.append(formatEvent(typeId, stamp, item, itemFields, resolvedDepth, includeSensitive));
                 builder.append('\n');
                 emitted++;
             }
@@ -141,14 +157,40 @@ public class JfrQueryService {
 
     public String aggregate(String jfrFilePath, String type, String groupBy, String field, String weightField,
             Integer depth, Integer top, Long fromMillis, Long toMillis) {
+        return aggregate(jfrFilePath, type, groupBy, field, weightField, depth, top, fromMillis, toMillis, null);
+    }
+
+    public String aggregate(String jfrFilePath, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive) {
+        return aggregate(jfrFilePath, type, groupBy, field, weightField, depth, top, fromMillis, toMillis,
+                includeSensitive, null, null, null, null, null);
+    }
+
+    public String aggregate(String jfrFilePath, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive, String from,
+            String to, String frames, String includePrefixes, String excludePrefixes) {
         RecordingSource.Loaded loaded = open(jfrFilePath);
-        return finish(loaded, aggregateItems(loaded.items(), type, groupBy, field, weightField, depth, top, fromMillis,
-                toMillis));
+        TimeBound.Window window = resolveWindow(loaded.items(), fromMillis, toMillis, from, to);
+        return finish(loaded, aggregateItems(loaded.items(), type, groupBy, field, weightField, depth, top,
+                window.fromMillis(), window.toMillis(), includeSensitive, frames, includePrefixes, excludePrefixes));
     }
 
     public String aggregateItems(IItemCollection recording, String type, String groupBy, String field, String weightField,
             Integer depth, Integer top, Long fromMillis, Long toMillis) {
+        return aggregateItems(recording, type, groupBy, field, weightField, depth, top, fromMillis, toMillis, null);
+    }
+
+    public String aggregateItems(IItemCollection recording, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive) {
+        return aggregateItems(recording, type, groupBy, field, weightField, depth, top, fromMillis, toMillis,
+                includeSensitive, null, null, null);
+    }
+
+    public String aggregateItems(IItemCollection recording, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive, String frames,
+            String includePrefixes, String excludePrefixes) {
         GroupMode mode = parseGroupBy(groupBy);
+        FramePolicy framePolicy = FramePolicy.parse(frames, includePrefixes, excludePrefixes);
         String groupFieldName = validateGroupField(mode, field);
         String weightName = blankToNull(weightField);
         int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
@@ -177,12 +219,14 @@ public class JfrQueryService {
             IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
             IMemberAccessor<IMCStackTrace, IItem> stackAccessor = JfrAttributes.EVENT_STACKTRACE.getAccessor(itemType);
             IMemberAccessor<IMCThread, IItem> threadAccessor = JfrAttributes.EVENT_THREAD.getAccessor(itemType);
+            String typeId = itemType == null || itemType.getIdentifier() == null ? type : itemType.getIdentifier();
             for (IItem item : iterable) {
                 Long epoch = startEpoch(startAccessor, item);
                 if (!withinWindow(epoch, fromMillis, toMillis)) {
                     continue;
                 }
-                String key = groupKey(mode, item, resolvedDepth, groupField, stackAccessor, threadAccessor);
+                String key = groupKey(mode, typeId, item, resolvedDepth, groupField, stackAccessor, threadAccessor,
+                        includeSensitive, framePolicy);
                 Group group = groups.computeIfAbsent(key, Group::new);
                 group.count++;
                 if (weightReader != null) {
@@ -198,8 +242,20 @@ public class JfrQueryService {
 
     public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
             Long toMillis) {
+        return timeseries(jfrFilePath, type, bucketSeconds, field, fromMillis, toMillis, null);
+    }
+
+    public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
+            Long toMillis, Boolean includeSensitive) {
+        return timeseries(jfrFilePath, type, bucketSeconds, field, fromMillis, toMillis, includeSensitive, null, null);
+    }
+
+    public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
+            Long toMillis, Boolean includeSensitive, String from, String to) {
         RecordingSource.Loaded loaded = open(jfrFilePath);
-        return finish(loaded, timeseriesIn(loaded.items(), type, bucketSeconds, field, fromMillis, toMillis));
+        TimeBound.Window window = resolveWindow(loaded.items(), fromMillis, toMillis, from, to);
+        return finish(loaded, timeseriesIn(loaded.items(), type, bucketSeconds, field, window.fromMillis(),
+                window.toMillis(), includeSensitive));
     }
 
     public long[] spanMillis(IItemCollection items) {
@@ -229,12 +285,56 @@ public class JfrQueryService {
         return new long[] { min.longValue(), max.longValue() };
     }
 
+    private static void appendSpan(StringBuilder builder, long[] span) {
+        if (span == null) {
+            builder.append("start\tunknown\nend\tunknown\nduration\tunknown\n");
+            return;
+        }
+        long duration = Math.max(0L, span[1] - span[0]);
+        builder.append("start\t").append(Instant.ofEpochMilli(span[0])).append('\n');
+        builder.append("end\t").append(Instant.ofEpochMilli(span[1])).append('\n');
+        builder.append("duration\t").append(duration).append('\t').append(formatDuration(duration)).append('\n');
+    }
+
+    private static String formatDuration(long millis) {
+        if (millis < 1000L) {
+            return millis + "ms";
+        }
+        long seconds = millis / 1000L;
+        long hours = seconds / 3600L;
+        long minutes = (seconds % 3600L) / 60L;
+        long remain = seconds % 60L;
+        StringBuilder text = new StringBuilder();
+        if (hours > 0L) {
+            text.append(hours).append('h');
+        }
+        if (minutes > 0L) {
+            text.append(minutes).append('m');
+        }
+        if (remain > 0L || text.length() == 0) {
+            text.append(remain).append('s');
+        }
+        return text.toString();
+    }
+
+    private TimeBound.Window resolveWindow(IItemCollection items, Long fromMillis, Long toMillis, String from,
+            String to) {
+        try {
+            TimeBound.Window window = TimeBound.resolve(fromMillis, from, toMillis, to, spanMillis(items));
+            validateWindow(window.fromMillis(), window.toMillis());
+            return window;
+        } catch (RecordingProblem problem) {
+            throw new QueryException(problem.getMessage(), problem);
+        }
+    }
+
     private String timeseriesIn(IItemCollection recording, String type, Integer bucketSeconds, String field,
-            Long fromMillis, Long toMillis) {
+            Long fromMillis, Long toMillis, Boolean includeSensitive) {
         int resolvedBucket = boundBucket(bucketSeconds);
         String fieldName = blankToNull(field);
         validateWindow(fromMillis, toMillis);
         IItemCollection items = ofType(recording, type);
+        SensitiveValues.rejectTimeseries(type, fieldName, includeSensitive);
         long bucketMillis = resolvedBucket * 1000L;
         Map<Long, Bucket> buckets = new TreeMap<>();
         for (IItemIterable iterable : items) {
@@ -310,15 +410,16 @@ public class JfrQueryService {
     }
 
     private static String finish(RecordingSource.Loaded loaded, String body) {
-        if (loaded.warnings().isEmpty()) {
-            return body;
+        String text = body;
+        if (!loaded.warnings().isEmpty()) {
+            StringBuilder builder = new StringBuilder();
+            for (String warning : loaded.warnings()) {
+                builder.append("warning: ").append(warning).append('\n');
+            }
+            builder.append(body);
+            text = builder.toString();
         }
-        StringBuilder builder = new StringBuilder();
-        for (String warning : loaded.warnings()) {
-            builder.append("warning: ").append(warning).append('\n');
-        }
-        builder.append(body);
-        return builder.toString();
+        return Redactor.redact(text, RecordingIdentity.from(loaded.items()));
     }
 
     private static IItemCollection ofType(IItemCollection items, String type) {
@@ -339,17 +440,26 @@ public class JfrQueryService {
         return items.apply(ItemFilters.type(type));
     }
 
-    private static String formatEvent(long epochMillis, IItem item, List<FieldReader> itemFields, int depth) {
+    private static String formatEvent(String typeId, long epochMillis, IItem item, List<FieldReader> itemFields, int depth,
+            Boolean includeSensitive) {
         StringBuilder line = new StringBuilder();
         line.append(epochMillis);
         for (FieldReader reader : itemFields) {
-            String rendered = renderValue(reader.read(item), depth);
+            String rendered = renderField(typeId, reader, item, depth, includeSensitive);
             if (rendered == null) {
                 continue;
             }
             line.append(" | ").append(reader.name).append('=').append(rendered);
         }
         return cap(line.toString(), MAX_EVENT_LINE);
+    }
+
+    private static String renderField(String typeId, FieldReader reader, IItem item, int depth,
+            Boolean includeSensitive) {
+        if (SensitiveValues.withhold(typeId, reader.name, includeSensitive)) {
+            return SensitiveValues.render(typeId, reader.name, null, includeSensitive);
+        }
+        return renderValue(reader.read(item), depth);
     }
 
     private static String formatGroups(Map<String, Group> groups, boolean weighted, int top) {
@@ -392,16 +502,17 @@ public class JfrQueryService {
         return left.key.compareTo(right.key);
     }
 
-    private static String groupKey(GroupMode mode, IItem item, int depth, FieldReader groupField,
-            IMemberAccessor<IMCStackTrace, IItem> stackAccessor, IMemberAccessor<IMCThread, IItem> threadAccessor) {
+    private static String groupKey(GroupMode mode, String typeId, IItem item, int depth, FieldReader groupField,
+            IMemberAccessor<IMCStackTrace, IItem> stackAccessor, IMemberAccessor<IMCThread, IItem> threadAccessor,
+            Boolean includeSensitive, FramePolicy framePolicy) {
         return switch (mode) {
-            case STACK -> stackKey(stackAccessor == null ? null : stackAccessor.getMember(item), depth);
+            case STACK -> stackKey(stackAccessor == null ? null : stackAccessor.getMember(item), depth, framePolicy);
             case THREAD -> threadKey(threadAccessor == null ? null : threadAccessor.getMember(item));
-            case FIELD -> fieldKey(groupField, item, depth);
+            case FIELD -> fieldKey(typeId, groupField, item, depth, includeSensitive);
         };
     }
 
-    private static String stackKey(IMCStackTrace trace, int depth) {
+    private static String stackKey(IMCStackTrace trace, int depth, FramePolicy framePolicy) {
         if (trace == null || trace.getFrames() == null || trace.getFrames().isEmpty()) {
             return "(no stack)";
         }
@@ -410,7 +521,7 @@ public class JfrQueryService {
             if (chosen.size() >= depth) {
                 break;
             }
-            if (!isJdkFrame(frame)) {
+            if (framePolicy.keep(typeName(frame))) {
                 chosen.add(formatFrame(frame));
             }
         }
@@ -427,8 +538,8 @@ public class JfrQueryService {
         return sanitize(thread.getThreadName());
     }
 
-    private static String fieldKey(FieldReader reader, IItem item, int depth) {
-        String rendered = renderValue(reader.read(item), depth);
+    private static String fieldKey(String typeId, FieldReader reader, IItem item, int depth, Boolean includeSensitive) {
+        String rendered = renderField(typeId, reader, item, depth, includeSensitive);
         if (rendered == null || rendered.isBlank()) {
             return "(null)";
         }
@@ -465,33 +576,6 @@ public class JfrQueryService {
             rendered = rendered + ":" + line.intValue();
         }
         return sanitize(rendered);
-    }
-
-    private static boolean isJdkFrame(IMCFrame frame) {
-        String name = typeName(frame);
-        if (name == null) {
-            return false;
-        }
-        String normalized = name.replace('/', '.');
-        int array = 0;
-        while (array < normalized.length() && normalized.charAt(array) == '[') {
-            array++;
-        }
-        if (array > 0 && array < normalized.length() && normalized.charAt(array) == 'L') {
-            int end = normalized.indexOf(';', array);
-            String className = end < 0 ? normalized.substring(array + 1) : normalized.substring(array + 1, end);
-            return isJdkTypeName(className);
-        }
-        return isJdkTypeName(normalized);
-    }
-
-    private static boolean isJdkTypeName(String name) {
-        for (String prefix : JDK_PREFIXES) {
-            if (name.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String typeName(IMCFrame frame) {
