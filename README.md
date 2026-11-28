@@ -11,11 +11,21 @@ A Model Context Protocol (MCP) server for analyzing Java Flight Recorder (JFR) f
 
 ## Usage
 
-This MCP server exposes a single tool:
+This MCP server exposes these tools:
 
-- **getReport**: Get a full analysis report of a JFR file
-  - Parameter: `jfrFilePath` (absolute path to the JFR file)
-  - Returns: Comprehensive analysis including rule IDs, summaries, explanations, and solutions
+- **getReport**: Analysis report for a JFR file
+  - `jfrFilePath` (required): absolute path to the JFR file
+  - `minSeverity` (optional, default `INFO`): `WARNING`, `INFO`, or `OK`. Keeps results at least this severe.
+  - `includeIgnored` (optional, default `false`): when `true`, also include `NA` and `IGNORE` results
+  - `compact` (optional, default `true`): one line per rule. `false` prints a block per rule and omits empty explanation or solution lines.
+  - `redact` (optional, default `true`): redact the user home path, user name, and email addresses
+  - Returns, by default, one line per kept rule: `[SEVERITY] score=<n or -> <ruleId> | <rule name> | <summary>`
+- **eventTypes**: Every event type and its count, highest count first
+- **events**: Events of one type, with an optional epoch-millis window, limit, and stack depth
+- **aggregate**: Group one event type by `stack`, `thread`, or `field`, with optional numeric weight stats
+- **timeseries**: Counts (and an optional numeric sum) in time buckets
+
+A missing, unreadable, or unfinished recording comes back as a tool error with a message. An unfinished chunk tells you to assemble the repository with `jfr assemble` after dropping the open chunk.
 
 ## Running the MCP Server
 
