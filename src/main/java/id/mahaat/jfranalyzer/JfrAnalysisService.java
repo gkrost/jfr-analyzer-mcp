@@ -4,7 +4,6 @@ import jakarta.inject.Singleton;
 import org.jboss.logging.Logger;
 import org.openjdk.jmc.common.item.IItemCollection;
 import org.openjdk.jmc.common.unit.IQuantity;
-import org.openjdk.jmc.flightrecorder.JfrLoaderToolkit;
 import org.openjdk.jmc.flightrecorder.rules.IResult;
 import org.openjdk.jmc.flightrecorder.rules.IRule;
 import org.openjdk.jmc.flightrecorder.rules.ResultToolkit;
@@ -13,26 +12,24 @@ import org.openjdk.jmc.flightrecorder.rules.Severity;
 import org.openjdk.jmc.flightrecorder.rules.TypedResult;
 import org.openjdk.jmc.flightrecorder.rules.util.RulesToolkit;
 
-import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+
+import id.mahaat.jfranalyzer.query.JfrQueryService;
 
 @Singleton
 public class JfrAnalysisService {
 
     private static final Logger LOG = Logger.getLogger(JfrAnalysisService.class);
 
-    private static final int LOADER_MESSAGE_LIMIT = 300;
+    private static final int DEFAULT_EVIDENCE_TOP = 5;
+
+    private final JfrQueryService queries = new JfrQueryService();
 
     // JMC 9.1.1 Severity.getLimit(): WARNING=75, INFO=25, OK=0, NA=-1, IGNORE=-3.
     // Enum ordinal is NA, OK, INFO, WARNING, IGNORE and is not used; IGNORE would sort as most severe.
@@ -42,42 +39,64 @@ public class JfrAnalysisService {
             .thenComparing(Kept::ruleId);
 
     public IItemCollection loadRecording(String filePath) throws RecordingProblem {
-        if (filePath == null || filePath.isBlank()) {
-            throw new RecordingProblem("JFR file path does not exist");
-        }
-        final Path path;
-        try {
-            path = Path.of(filePath);
-        } catch (InvalidPathException e) {
-            throw new RecordingProblem(filePath + " does not exist", e);
-        }
-        if (!Files.exists(path)) {
-            throw new RecordingProblem(filePath + " does not exist");
-        }
-        if (Files.isDirectory(path)) {
-            throw new RecordingProblem(filePath + " is a JFR repository directory and the server cannot assemble it yet");
-        }
-        if (!Files.isReadable(path)) {
-            throw new RecordingProblem(filePath + " exists but is not readable");
-        }
-        try {
-            return JfrLoaderToolkit.loadEvents(path.toFile());
-        } catch (Exception e) {
-            throw toProblem(e);
-        }
+        return RecordingSource.load(filePath).items();
     }
 
-    public String getFullReport(IItemCollection items) {
-        return renderEvaluations(captureAll(items), Severity.INFO, false, true, true);
+    public RecordingSource.Loaded openRecording(String filePath) throws RecordingProblem {
+        return RecordingSource.load(filePath);
+    }
+
+    public String getFullReport(IItemCollection items) throws RecordingProblem {
+        return report(items, List.of(), null, null, null, null, null, null, null, null, null);
     }
 
     public String getFullReport(IItemCollection items, String minSeverity, Boolean includeIgnored, Boolean compact,
             Boolean redact) throws RecordingProblem {
+        return report(items, List.of(), minSeverity, includeIgnored, compact, redact, null, null, null, null, null);
+    }
+
+    public String report(IItemCollection items, List<String> warnings, String minSeverity, Boolean includeIgnored,
+            Boolean compact, Boolean redact, Long fromMillis, Long toMillis, String format, Integer evidenceTop,
+            Integer maxChars) throws RecordingProblem {
         Severity minimum = parseMinSeverity(minSeverity);
         boolean includeIgnoredResults = Boolean.TRUE.equals(includeIgnored);
         boolean compactReport = compact == null || compact;
         boolean redactReport = redact == null || redact;
-        return renderEvaluations(captureAll(items), minimum, includeIgnoredResults, compactReport, redactReport);
+        int resolvedEvidence = evidenceTop == null ? DEFAULT_EVIDENCE_TOP : evidenceTop.intValue();
+        if (resolvedEvidence < 0 || resolvedEvidence > 100) {
+            throw new RecordingProblem("evidenceTop must be between 0 and 100");
+        }
+        if (maxChars != null && maxChars.intValue() < 1) {
+            throw new RecordingProblem("maxChars must be at least 1");
+        }
+        String resolvedFormat = format == null || format.isBlank() ? "text" : format.trim().toLowerCase(Locale.ROOT);
+        if (!"text".equals(resolvedFormat) && !"json".equals(resolvedFormat)) {
+            throw new RecordingProblem("Unknown format '" + format + "'. Expected text or json.");
+        }
+        IItemCollection windowed = RecordingWindow.apply(items, fromMillis, toMillis);
+        List<ReportRow> rows = select(captureAll(windowed), minimum, includeIgnoredResults, compactReport, windowed,
+                resolvedEvidence);
+        List<String> safeWarnings = warnings == null ? List.of() : warnings;
+        String rendered = "json".equals(resolvedFormat)
+                ? ReportJson.render(safeWarnings, rows, maxChars)
+                : renderText(safeWarnings, rows, compactReport, maxChars);
+        if (redactReport) {
+            rendered = Redactor.redact(rendered);
+        }
+        return rendered;
+    }
+
+    public List<RuleSnapshot> snapshots(IItemCollection items, String minSeverity) throws RecordingProblem {
+        IItemCollection windowed = items;
+        List<ReportRow> rows = select(captureAll(windowed), parseMinSeverity(minSeverity), false, true, null, 0);
+        List<RuleSnapshot> snapshots = new ArrayList<>(rows.size());
+        for (ReportRow row : rows) {
+            if ("ERROR".equals(row.severity)) {
+                continue;
+            }
+            snapshots.add(new RuleSnapshot(row.id, row.severity, row.score, row.summary));
+        }
+        return snapshots;
     }
 
     static Severity parseMinSeverity(String minSeverity) throws RecordingProblem {
@@ -109,19 +128,7 @@ public class JfrAnalysisService {
     }
 
     static RecordingProblem toProblem(Throwable failure) {
-        if (isUnfinished(failure)) {
-            return new RecordingProblem(
-                    "Recording is unfinished. Assemble the repository with jfr assemble, dropping the open chunk.",
-                    failure);
-        }
-        String loaderMessage = failure == null ? null : failure.getMessage();
-        if (loaderMessage == null || loaderMessage.isBlank()) {
-            loaderMessage = failure == null ? "unknown error" : simpleName(failure);
-        }
-        if (loaderMessage.length() > LOADER_MESSAGE_LIMIT) {
-            loaderMessage = loaderMessage.substring(0, LOADER_MESSAGE_LIMIT);
-        }
-        return new RecordingProblem("File is not a readable JFR recording: " + loaderMessage, failure);
+        return RecordingSource.toProblem(failure);
     }
 
     static String renderEvaluation(IRule rule, Future<IResult> future, boolean compact) {
@@ -217,20 +224,74 @@ public class JfrAnalysisService {
         }
     }
 
-    private static boolean isUnfinished(Throwable failure) {
-        Throwable current = failure;
-        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        while (current != null && seen.add(current)) {
-            String message = current.getMessage();
-            if (message != null) {
-                String lower = message.toLowerCase(Locale.ROOT);
-                if (lower.contains("locked") || lower.contains("unfinished") || lower.contains("chunk in progress")) {
-                    return true;
-                }
-            }
-            current = current.getCause();
+    private List<ReportRow> select(List<Evaluation> evaluations, Severity minimum, boolean includeIgnored,
+            boolean compact, IItemCollection items, int evidenceTop) {
+        List<ReportRow> rows = new ArrayList<>();
+        if (evaluations == null) {
+            return rows;
         }
-        return false;
+        List<ReportRow> failures = new ArrayList<>();
+        for (Evaluation evaluation : evaluations) {
+            if (evaluation == null) {
+                continue;
+            }
+            if (evaluation.failure != null) {
+                failures.add(new ReportRow("ERROR", null, ruleId(evaluation.rule), ruleName(evaluation.rule),
+                        "rule evaluation failed: " + simpleName(unwrap(evaluation.failure)),
+                        formatFailureLine(evaluation.rule, evaluation.failure), List.of()));
+                continue;
+            }
+            IResult result = evaluation.result;
+            if (result == null || !includeResult(result.getSeverity(), minimum, includeIgnored)) {
+                continue;
+            }
+            Severity severity = result.getSeverity();
+            Double score = readScore(evaluation.rule, result);
+            String summary = cleanText(ResultToolkit.populateMessage(result, result.getSummary(), false));
+            List<String> evidence = List.of();
+            if (evidenceTop > 0 && severity != null && severity.getLimit() >= Severity.INFO.getLimit()) {
+                evidence = RuleEvidence.lines(queries, items, ruleId(evaluation.rule), evidenceTop);
+            }
+            String text = formatResult(evaluation.rule, result, compact);
+            if (!evidence.isEmpty()) {
+                text = text + "\n" + String.join("\n", evidence);
+            }
+            rows.add(new ReportRow(severity == null ? "NA" : severity.name(), score, ruleId(evaluation.rule),
+                    ruleName(evaluation.rule), oneLine(summary), text, evidence));
+        }
+        rows.sort(Comparator
+                .comparingDouble((ReportRow row) -> row.severityLimit()).reversed()
+                .thenComparing(Comparator.comparingDouble((ReportRow row) -> row.scoreSort()).reversed())
+                .thenComparing(row -> row.id));
+        failures.sort(Comparator.comparing(row -> row.id));
+        rows.addAll(failures);
+        return rows;
+    }
+
+    private static String renderText(List<String> warnings, List<ReportRow> rows, boolean compact, Integer maxChars) {
+        List<String> blocks = new ArrayList<>();
+        for (String warning : warnings) {
+            if (warning != null && !warning.isBlank()) {
+                blocks.add("warning: " + warning);
+            }
+        }
+        for (ReportRow row : rows) {
+            blocks.add(row.text);
+        }
+        String separator = compact ? "\n" : "\n\n";
+        String report = String.join(separator, blocks);
+        if (maxChars != null && report.length() > maxChars.intValue()) {
+            int budget = Math.max(0, maxChars.intValue() - "\n... truncated".length());
+            report = report.substring(0, Math.min(budget, report.length())) + "\n... truncated";
+        }
+        return report;
+    }
+
+    private static Throwable unwrap(Throwable failure) {
+        if (failure instanceof ExecutionException && failure.getCause() != null) {
+            return failure.getCause();
+        }
+        return failure;
     }
 
     private static void appendField(StringBuilder block, String label, String value) {
@@ -356,5 +417,27 @@ public class JfrAnalysisService {
     }
 
     private record Kept(double severityLimit, double scoreSort, String ruleId, String text) {
+    }
+
+    record ReportRow(String severity, Double score, String id, String name, String summary, String text,
+            List<String> evidence) {
+
+        private double severityLimit() {
+            if (severity == null || "ERROR".equals(severity)) {
+                return Double.NEGATIVE_INFINITY;
+            }
+            try {
+                return Severity.valueOf(severity).getLimit();
+            } catch (IllegalArgumentException exception) {
+                return Double.NEGATIVE_INFINITY;
+            }
+        }
+
+        private double scoreSort() {
+            return score == null ? Double.NEGATIVE_INFINITY : score.doubleValue();
+        }
+    }
+
+    public record RuleSnapshot(String id, String severity, Double score, String summary) {
     }
 }

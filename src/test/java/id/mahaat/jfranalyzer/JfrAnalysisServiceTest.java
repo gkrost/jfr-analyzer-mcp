@@ -20,6 +20,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -34,6 +36,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -66,12 +69,87 @@ class JfrAnalysisServiceTest {
     }
 
     @Test
-    void loadRecording_directoryIsNotAssembled() {
+    void loadRecording_directoryAssemblesJfrChunks() throws Exception {
         JfrAnalysisService service = new JfrAnalysisService();
         String directory = "src/test/resources";
-        RecordingProblem exception = assertThrows(RecordingProblem.class, () -> service.loadRecording(directory));
-        assertEquals(directory + " is a JFR repository directory and the server cannot assemble it yet",
-                exception.getMessage());
+        IItemCollection items = service.loadRecording(directory);
+        assertNotNull(items);
+        RecordingSource.Loaded loaded = service.openRecording(directory);
+        assertTrue(loaded.warnings().isEmpty(), loaded.warnings().toString());
+        assertNotNull(loaded.items());
+    }
+
+    @Test
+    void assembleDropsUnfinishedLastChunk() throws Exception {
+        Path directory = Files.createTempDirectory("jfr-repo");
+        Path first = directory.resolve("a.jfr");
+        Path last = directory.resolve("z.jfr");
+        Files.writeString(first, "complete");
+        Files.writeString(last, "open");
+        IItemCollection expected = new JfrAnalysisService().loadRecording(RECORDING_A);
+        RecordingSource.Loaded loaded = RecordingSource.assemble(List.of(first, last), chunks -> {
+            if (chunks.stream().anyMatch(chunk -> chunk.getFileName().toString().equals("z.jfr"))) {
+                throw new IOException("repository stream is locked");
+            }
+            return expected;
+        });
+        assertSame(expected, loaded.items());
+        assertEquals(1, loaded.warnings().size());
+        assertTrue(loaded.warnings().get(0).contains("z.jfr"), loaded.warnings().get(0));
+        assertTrue(loaded.warnings().get(0).contains("Assembled 1 chunk"), loaded.warnings().get(0));
+    }
+
+    @Test
+    void methodProfilingEvidenceNamesAnApplicationFrame() throws Exception {
+        JfrAnalysisService service = new JfrAnalysisService();
+        IItemCollection items = service.loadRecording(RECORDING_A);
+        List<String> lines = RuleEvidence.lines(new id.mahaat.jfranalyzer.query.JfrQueryService(), items, "MethodProfiling", 3);
+        assertFalse(lines.isEmpty(), lines.toString());
+        assertTrue(lines.get(0).contains("jdk.ExecutionSample"), lines.toString());
+        assertTrue(String.join("\n", lines).contains("."), lines.toString());
+        String report = service.getFullReport(items, "OK", false, true, false);
+        boolean flagged = service.snapshots(items, "OK").stream()
+                .anyMatch(snapshot -> "MethodProfiling".equals(snapshot.id())
+                        && ("INFO".equals(snapshot.severity()) || "WARNING".equals(snapshot.severity())));
+        if (flagged) {
+            assertTrue(report.contains("evidence jdk.ExecutionSample by stack:"), report);
+        }
+    }
+
+    @Test
+    void jsonReportStaysValidInsideTheCharacterBudget() throws Exception {
+        JfrAnalysisService service = new JfrAnalysisService();
+        IItemCollection items = service.loadRecording(RECORDING_A);
+        String json = service.report(items, List.of("chunk note"), "INFO", false, true, false, null, null, "json",
+                Integer.valueOf(2), null);
+        assertTrue(json.startsWith("{"), json);
+        assertTrue(json.endsWith("}"), json);
+        assertTrue(json.contains("\"warnings\":[\"chunk note\"]"), json);
+        assertTrue(json.contains("\"severity\":"), json);
+        String tiny = service.report(items, List.of(), "INFO", false, true, false, null, null, "json", Integer.valueOf(5),
+                Integer.valueOf(40));
+        assertTrue(tiny.length() <= 40, tiny);
+        assertTrue(tiny.contains("truncated"), tiny);
+    }
+
+    @Test
+    void futureWindowDropsExecutionSamples() throws Exception {
+        id.mahaat.jfranalyzer.query.JfrQueryService queries = new id.mahaat.jfranalyzer.query.JfrQueryService();
+        String present = queries.events(RECORDING_A, "jdk.ExecutionSample", null, null, Integer.valueOf(2), Integer.valueOf(1));
+        String future = queries.events(RECORDING_A, "jdk.ExecutionSample", Long.valueOf(Long.MAX_VALUE - 5L),
+                Long.valueOf(Long.MAX_VALUE), Integer.valueOf(2), Integer.valueOf(1));
+        assertFalse(present.isBlank(), present);
+        assertTrue(future.isBlank(), future);
+    }
+
+    @Test
+    void compareReportsRuleAndRateSections() throws Exception {
+        JfrAnalysisService service = new JfrAnalysisService();
+        CompareService compare = new CompareService(service, new id.mahaat.jfranalyzer.query.JfrQueryService());
+        String body = compare.compare(RECORDING_A, RECORDING_B, "INFO", null, null, Boolean.FALSE);
+        assertTrue(body.contains("spanMillis\t"), body);
+        assertTrue(body.contains("rules:"), body);
+        assertTrue(body.contains("eventsPerHour:"), body);
     }
 
     @Test
@@ -100,7 +178,7 @@ class JfrAnalysisServiceTest {
         JfrAnalyzerTool tool = new JfrAnalyzerTool(new JfrAnalysisService());
         String missing = "src/test/resources/nonexistent.jfr";
         ToolCallException exception = assertThrows(ToolCallException.class,
-                () -> tool.getReport(missing, null, null, null, null));
+                () -> tool.getReport(missing, null, null, null, null, null, null, null, null, null));
         assertEquals(missing + " does not exist", exception.getMessage());
     }
 
@@ -108,7 +186,7 @@ class JfrAnalysisServiceTest {
     void getReport_unknownSeverity_usesToolCallException() throws Exception {
         JfrAnalyzerTool tool = new JfrAnalyzerTool(new JfrAnalysisService());
         ToolCallException exception = assertThrows(ToolCallException.class,
-                () -> tool.getReport(RECORDING_A, "CRITICAL", null, null, null));
+                () -> tool.getReport(RECORDING_A, "CRITICAL", null, null, null, null, null, null, null, null));
         assertTrue(exception.getMessage().contains("CRITICAL"));
         assertFalse(exception.getMessage().contains("-32603"));
     }
@@ -298,7 +376,7 @@ class JfrAnalysisServiceTest {
     @Test
     void getFullReport_outputFormatValidation() throws Exception {
         for (String line : defaultReport().lines().toList()) {
-            if (line.isBlank()) {
+            if (line.isBlank() || line.startsWith("warning:") || line.startsWith("  ")) {
                 continue;
             }
             assertTrue(line.matches(COMPACT_LINE), line);
@@ -358,7 +436,7 @@ class JfrAnalysisServiceTest {
     private static List<CompactRow> parseCompact(String report) {
         List<CompactRow> rows = new ArrayList<>();
         for (String line : report.lines().toList()) {
-            if (line.isBlank()) {
+            if (line.isBlank() || line.startsWith("warning:") || line.startsWith("  ")) {
                 continue;
             }
             assertTrue(line.matches(COMPACT_LINE), line);

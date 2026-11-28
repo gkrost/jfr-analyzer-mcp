@@ -1,6 +1,5 @@
 package id.mahaat.jfranalyzer.query;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -33,16 +32,13 @@ import org.openjdk.jmc.common.unit.ContentType;
 import org.openjdk.jmc.common.unit.IQuantity;
 import org.openjdk.jmc.common.unit.KindOfQuantity;
 import org.openjdk.jmc.common.unit.UnitLookup;
-import org.openjdk.jmc.flightrecorder.CouldNotLoadRecordingException;
 import org.openjdk.jmc.flightrecorder.JfrAttributes;
-import org.openjdk.jmc.flightrecorder.JfrLoaderToolkit;
 
-import org.jboss.logging.Logger;
+import id.mahaat.jfranalyzer.RecordingProblem;
+import id.mahaat.jfranalyzer.RecordingSource;
 
 @Singleton
 public class JfrQueryService {
-
-    private static final Logger LOG = Logger.getLogger(JfrQueryService.class);
 
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_LIMIT = 200;
@@ -66,18 +62,22 @@ public class JfrQueryService {
 
     private static final Set<String> NUMERIC_CONTENT_IDS = numericContentIds();
 
-    private final RecordingCache<IItemCollection> recordings;
+    private final RecordingCache<RecordingSource.Loaded> recordings;
 
     public JfrQueryService() {
         this(new RecordingCache<>());
     }
 
-    JfrQueryService(RecordingCache<IItemCollection> recordings) {
+    JfrQueryService(RecordingCache<RecordingSource.Loaded> recordings) {
         this.recordings = Objects.requireNonNull(recordings, "recordings");
     }
 
     public String eventTypes(String jfrFilePath) {
-        IItemCollection items = load(jfrFilePath);
+        RecordingSource.Loaded loaded = open(jfrFilePath);
+        return finish(loaded, formatEventTypes(loaded.items()));
+    }
+
+    public String formatEventTypes(IItemCollection items) {
         Map<String, Long> counts = new HashMap<>();
         long total = 0L;
         for (IItemIterable iterable : items) {
@@ -103,10 +103,16 @@ public class JfrQueryService {
     }
 
     public String events(String jfrFilePath, String type, Long fromMillis, Long toMillis, Integer limit, Integer depth) {
+        RecordingSource.Loaded loaded = open(jfrFilePath);
+        return finish(loaded, eventsIn(loaded.items(), type, fromMillis, toMillis, limit, depth));
+    }
+
+    private String eventsIn(IItemCollection recording, String type, Long fromMillis, Long toMillis, Integer limit,
+            Integer depth) {
         int resolvedLimit = bound(limit, DEFAULT_LIMIT, MAX_LIMIT, "limit");
         int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
         validateWindow(fromMillis, toMillis);
-        IItemCollection items = ofType(load(jfrFilePath), type);
+        IItemCollection items = ofType(recording, type);
         StringBuilder builder = new StringBuilder();
         int emitted = 0;
         for (IItemIterable iterable : items) {
@@ -135,13 +141,20 @@ public class JfrQueryService {
 
     public String aggregate(String jfrFilePath, String type, String groupBy, String field, String weightField,
             Integer depth, Integer top, Long fromMillis, Long toMillis) {
+        RecordingSource.Loaded loaded = open(jfrFilePath);
+        return finish(loaded, aggregateItems(loaded.items(), type, groupBy, field, weightField, depth, top, fromMillis,
+                toMillis));
+    }
+
+    public String aggregateItems(IItemCollection recording, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis) {
         GroupMode mode = parseGroupBy(groupBy);
         String groupFieldName = validateGroupField(mode, field);
         String weightName = blankToNull(weightField);
         int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
         int resolvedTop = bound(top, DEFAULT_TOP, MAX_TOP, "top");
         validateWindow(fromMillis, toMillis);
-        IItemCollection items = ofType(load(jfrFilePath), type);
+        IItemCollection items = ofType(recording, type);
         Map<String, Group> groups = new HashMap<>();
         for (IItemIterable iterable : items) {
             IType<IItem> itemType = iterable.getType();
@@ -185,10 +198,43 @@ public class JfrQueryService {
 
     public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
             Long toMillis) {
+        RecordingSource.Loaded loaded = open(jfrFilePath);
+        return finish(loaded, timeseriesIn(loaded.items(), type, bucketSeconds, field, fromMillis, toMillis));
+    }
+
+    public long[] spanMillis(IItemCollection items) {
+        Long min = null;
+        Long max = null;
+        if (items == null) {
+            return null;
+        }
+        for (IItemIterable iterable : items) {
+            IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(iterable.getType());
+            for (IItem item : iterable) {
+                Long epoch = startEpoch(startAccessor, item);
+                if (epoch == null) {
+                    continue;
+                }
+                if (min == null || epoch.longValue() < min.longValue()) {
+                    min = epoch;
+                }
+                if (max == null || epoch.longValue() > max.longValue()) {
+                    max = epoch;
+                }
+            }
+        }
+        if (min == null || max == null) {
+            return null;
+        }
+        return new long[] { min.longValue(), max.longValue() };
+    }
+
+    private String timeseriesIn(IItemCollection recording, String type, Integer bucketSeconds, String field,
+            Long fromMillis, Long toMillis) {
         int resolvedBucket = boundBucket(bucketSeconds);
         String fieldName = blankToNull(field);
         validateWindow(fromMillis, toMillis);
-        IItemCollection items = ofType(load(jfrFilePath), type);
+        IItemCollection items = ofType(recording, type);
         long bucketMillis = resolvedBucket * 1000L;
         Map<Long, Bucket> buckets = new TreeMap<>();
         for (IItemIterable iterable : items) {
@@ -230,28 +276,7 @@ public class JfrQueryService {
         return builder.toString();
     }
 
-    private IItemCollection load(String filePath) {
-        Path path = resolveReadableFile(filePath);
-        try {
-            return recordings.load(path, JfrQueryService::readRecording);
-        } catch (QueryException exception) {
-            throw exception;
-        } catch (RuntimeException exception) {
-            throw new QueryException("Failed to load JFR recording: " + messageOf(exception), exception);
-        }
-    }
-
-    private static IItemCollection readRecording(Path path) {
-        try {
-            LOG.debugf("Reading JFR events from %s", path);
-            return JfrLoaderToolkit.loadEvents(path.toFile());
-        } catch (IOException | CouldNotLoadRecordingException exception) {
-            LOG.warnf(exception, "Failed to load JFR recording %s", path);
-            throw new QueryException("Failed to load JFR recording: " + messageOf(exception), exception);
-        }
-    }
-
-    private static Path resolveReadableFile(String filePath) {
+    private RecordingSource.Loaded open(String filePath) {
         if (filePath == null || filePath.isBlank()) {
             throw new QueryException("JFR file path is required");
         }
@@ -259,21 +284,41 @@ public class JfrQueryService {
         try {
             path = Path.of(filePath);
         } catch (InvalidPathException exception) {
-            throw new QueryException("Invalid JFR file path: " + filePath, exception);
+            throw new QueryException("JFR file does not exist: " + filePath, exception);
         }
-        if (!Files.exists(path)) {
-            throw new QueryException("JFR file does not exist: " + filePath);
+        try {
+            if (!Files.exists(path)) {
+                throw new QueryException("JFR file does not exist: " + filePath);
+            }
+            RecordingCache.Key key = RecordingSource.cacheKey(path);
+            return recordings.load(key, () -> readRecording(path));
+        } catch (QueryException exception) {
+            throw exception;
+        } catch (RecordingProblem exception) {
+            throw new QueryException(exception.getMessage(), exception);
+        } catch (RuntimeException exception) {
+            throw new QueryException("Failed to load JFR recording: " + messageOf(exception), exception);
         }
-        if (Files.isDirectory(path)) {
-            throw new QueryException("JFR path is a directory: " + filePath);
+    }
+
+    private static RecordingSource.Loaded readRecording(Path path) {
+        try {
+            return RecordingSource.load(path.toString());
+        } catch (RecordingProblem exception) {
+            throw new QueryException(exception.getMessage(), exception);
         }
-        if (!Files.isRegularFile(path)) {
-            throw new QueryException("JFR path is not a file: " + filePath);
+    }
+
+    private static String finish(RecordingSource.Loaded loaded, String body) {
+        if (loaded.warnings().isEmpty()) {
+            return body;
         }
-        if (!Files.isReadable(path)) {
-            throw new QueryException("JFR file is not readable: " + filePath);
+        StringBuilder builder = new StringBuilder();
+        for (String warning : loaded.warnings()) {
+            builder.append("warning: ").append(warning).append('\n');
         }
-        return path;
+        builder.append(body);
+        return builder.toString();
     }
 
     private static IItemCollection ofType(IItemCollection items, String type) {

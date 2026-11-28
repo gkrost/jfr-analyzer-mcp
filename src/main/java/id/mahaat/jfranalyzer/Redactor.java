@@ -39,7 +39,7 @@ public final class Redactor {
         if (user != null && !user.isEmpty()) {
             int flags = CASE_INSENSITIVE_PATHS ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0;
             Pattern userToken = Pattern.compile(
-                    "(?<![A-Za-z0-9])(?<!\\$\\{)" + Pattern.quote(user) + "(?![A-Za-z0-9])", flags);
+                    "(?<![A-Za-z0-9_])(?<!\\$\\{)" + Pattern.quote(user) + "(?![A-Za-z0-9_])", flags);
             redacted = userToken.matcher(redacted).replaceAll(Matcher.quoteReplacement("${user}"));
         }
         return redacted;

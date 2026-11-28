@@ -4,6 +4,8 @@ import java.util.function.Supplier;
 
 import jakarta.inject.Singleton;
 
+import id.mahaat.jfranalyzer.Redactor;
+
 import io.quarkiverse.mcp.server.Tool;
 import io.quarkiverse.mcp.server.ToolArg;
 import io.quarkiverse.mcp.server.ToolCallException;
@@ -65,7 +67,7 @@ public class JfrQueryTool {
 
     private static String invoke(Supplier<String> action) {
         try {
-            return QueryRedactor.redact(action.get());
+            return Redactor.redact(action.get());
         } catch (ToolCallException exception) {
             throw exception;
         } catch (RuntimeException exception) {

@@ -19,13 +19,18 @@ This MCP server exposes these tools:
   - `includeIgnored` (optional, default `false`): when `true`, also include `NA` and `IGNORE` results
   - `compact` (optional, default `true`): one line per rule. `false` prints a block per rule and omits empty explanation or solution lines.
   - `redact` (optional, default `true`): redact the user home path, user name, and email addresses
+  - `fromMillis` / `toMillis` (optional): inclusive epoch-millis window applied before the rules run
+  - `format` (optional, default `text`): `text` or `json` (`id`, `severity`, `score`, `summary`, `evidence`)
+  - `evidenceTop` (optional, default `5`): stacks or sites for the exception, allocation, hot-method, and I/O rules. `0` omits them.
+  - `maxChars` (optional): cap the report size. JSON drops evidence and then summaries so the document stays valid.
   - Returns, by default, one line per kept rule: `[SEVERITY] score=<n or -> <ruleId> | <rule name> | <summary>`
 - **eventTypes**: Every event type and its count, highest count first
 - **events**: Events of one type, with an optional epoch-millis window, limit, and stack depth
 - **aggregate**: Group one event type by `stack`, `thread`, or `field`, with optional numeric weight stats
 - **timeseries**: Counts (and an optional numeric sum) in time buckets
+- **compare**: Rule severity and score deltas, plus the largest per-hour event-rate deltas, between two recordings
 
-A missing, unreadable, or unfinished recording comes back as a tool error with a message. An unfinished chunk tells you to assemble the repository with `jfr assemble` after dropping the open chunk.
+A path may be one `.jfr` file or a repository directory of chunks. A missing or unreadable recording comes back as a tool error. An unfinished last chunk is skipped and named in a warning. If that chunk is the only file, the tool tells you to assemble the repository with `jfr assemble` after dropping the open chunk.
 
 ## Running the MCP Server
 
