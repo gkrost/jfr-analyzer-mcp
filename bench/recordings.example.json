@@ -1,0 +1,15 @@
+{
+ "od-r1": "C:\\path\\to\\onedrive-idle-jdk25.jfr",
+ "od-r2": "C:\\path\\to\\onedrive-upload-burst-assembled.jfr",
+ "od-r3": "C:\\path\\to\\onedrive-idle.jfr",
+ "ix-r1": "C:\\path\\to\\internxt-light-jdk25.jfr",
+ "ix-r2": "C:\\path\\to\\internxt-storm-assembled.jfr",
+ "ix-r3": "C:\\path\\to\\internxt-paused.jfr",
+ "missing": "C:\\path\\to\\does-not-exist.jfr",
+ "repo-dir": "C:\\path\\to\\jfr-repository-dir",
+ "open-chunk": "C:\\path\\to\\jfr-repository-dir\\unfinished-last-chunk.jfr",
+ "_private_terms": {
+  "user": ["<your OS user name>"],
+  "account_slugs": ["<a name derived from an account e-mail, as it appears in thread names>"]
+ }
+}

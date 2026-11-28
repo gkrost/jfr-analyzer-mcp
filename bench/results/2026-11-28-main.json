@@ -1,0 +1,422 @@
+{
+ "label": "main",
+ "jar": "jfr-analyzer-mcp-1.0.0-SNAPSHOT-runner.jar",
+ "started": "2026-11-28T14:48:12",
+ "scenarios": [
+  {
+   "id": "R01",
+   "title": "Report on an idle recording is ranked and clean",
+   "tool": "getReport",
+   "role": "od-r3",
+   "status": "ran",
+   "seconds": 2.16,
+   "chars": 16818,
+   "lines": 413,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "no 'Ignored' rules by default",
+     "ok": false,
+     "detail": "present"
+    },
+    {
+     "name": "no 'null' texts",
+     "ok": false,
+     "detail": "present"
+    },
+    {
+     "name": "severity shown",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "compact (<= 6000 chars)",
+     "ok": false,
+     "detail": "chars=16818"
+    }
+   ]
+  },
+  {
+   "id": "R02",
+   "title": "Report on the storm recording flags exceptions and redacts the user",
+   "tool": "getReport",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 10.61,
+   "chars": 19995,
+   "lines": 421,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "exception rate visible in the default report",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "duplicated flag found",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "no OS user name in output",
+     "ok": false,
+     "detail": "1 of 1 private terms present"
+    },
+    {
+     "name": "no account-derived profile slug in output",
+     "ok": false,
+     "detail": "2 of 2 private terms present"
+    }
+   ]
+  },
+  {
+   "id": "R03",
+   "title": "Report on a JDK 25 recording works",
+   "tool": "getReport",
+   "role": "od-r1",
+   "status": "ran",
+   "seconds": 2.75,
+   "chars": 17151,
+   "lines": 413,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "rules returned",
+     "ok": true,
+     "detail": "lines=344"
+    }
+   ]
+  },
+  {
+   "id": "E01",
+   "title": "Missing file is a tool error with a message",
+   "tool": "getReport",
+   "role": "missing",
+   "status": "ran",
+   "seconds": 0.02,
+   "chars": 0,
+   "lines": 0,
+   "is_error": true,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "isError with message",
+     "ok": false,
+     "detail": "isError=True message_len=14"
+    }
+   ]
+  },
+  {
+   "id": "E02",
+   "title": "A repository directory is a tool error with a message",
+   "tool": "getReport",
+   "role": "repo-dir",
+   "status": "ran",
+   "seconds": 0.02,
+   "chars": 0,
+   "lines": 0,
+   "is_error": true,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "isError with message",
+     "ok": false,
+     "detail": "isError=True message_len=14"
+    }
+   ]
+  },
+  {
+   "id": "E03",
+   "title": "An unfinished trailing chunk is still analysed (JMC reads the complete events)",
+   "tool": "getReport",
+   "role": "open-chunk",
+   "status": "ran",
+   "seconds": 0.47,
+   "chars": 17835,
+   "lines": 421,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "rules returned",
+     "ok": true,
+     "detail": "lines=351"
+    }
+   ]
+  },
+  {
+   "id": "E04",
+   "title": "A JFR repository directory is analysed (roadmap S4)",
+   "tool": "getReport",
+   "role": "repo-dir",
+   "status": "ran",
+   "seconds": 0.02,
+   "chars": 0,
+   "lines": 0,
+   "is_error": true,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "rules returned for the assembled repository",
+     "ok": false,
+     "detail": "tool error: Internal error"
+    }
+   ]
+  },
+  {
+   "id": "Q01",
+   "title": "Event types of the storm recording, custom events included",
+   "tool": "eventTypes",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "lists jdk.ExecutionSample",
+     "ok": false,
+     "detail": "tool absent"
+    },
+    {
+     "name": "lists the app's custom event",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G01",
+   "title": "Storm: exceptions by class find the space refusals",
+   "tool": "aggregate",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "InsufficientRemoteSpaceException >= 10000",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G02",
+   "title": "Storm: exceptions over time show the storm (10-min buckets)",
+   "tool": "timeseries",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": ">= 10 buckets",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G03",
+   "title": "Tombstone sweep: hottest application stack (cold load)",
+   "tool": "aggregate",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "UploadTombstoneStore in the top groups",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G03b",
+   "title": "Same query again (cache hit)",
+   "tool": "aggregate",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "UploadTombstoneStore in the top groups",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G04",
+   "title": "Paused daemon: the status snapshot dominates CPU",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "takeUploadSnapshot / isIgnored in the top groups",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G05",
+   "title": "Paused daemon: allocation by stack, weighted",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "snapshot or glob matching in the top groups",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G06",
+   "title": "Idle IPC: parks by thread show the 1 s recheck",
+   "tool": "aggregate",
+   "role": "od-r3",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "an ipc-io thread in the top 5",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G07",
+   "title": "Websocket reconnects: ConnectException count",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "ConnectException >= 100",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G08",
+   "title": "Upload burst: GC causes show humongous allocation",
+   "tool": "aggregate",
+   "role": "od-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "G1 Humongous Allocation >= 30",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G09",
+   "title": "Upload burst: monitor contention by class, weighted by duration",
+   "tool": "aggregate",
+   "role": "od-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "StateDatabase is the contended monitor",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G10",
+   "title": "Upload burst: the app's custom lock-hold event by method",
+   "tool": "aggregate",
+   "role": "od-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "batch / upsertEntry / recordUploadHandle in top",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G11",
+   "title": "TLS per poll: JDK security frames reachable in stack aggregation",
+   "tool": "aggregate",
+   "role": "od-r3",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "sun.security frames visible (needs a library/JDK frame option)",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "G12",
+   "title": "Socket reads by host, weighted by duration",
+   "tool": "aggregate",
+   "role": "od-r3",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "graph.microsoft.com listed",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "P01",
+   "title": "Privacy: environment-variable events are refused or masked",
+   "tool": "events",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "no environment value in clear text",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "P02",
+   "title": "Privacy: process command lines are refused or masked",
+   "tool": "events",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "no command line in clear text",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  },
+  {
+   "id": "P03",
+   "title": "Privacy: thread names with the account slug are masked in aggregations",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "status": "unsupported",
+   "checks": [
+    {
+     "name": "no account-derived slug",
+     "ok": false,
+     "detail": "tool absent"
+    }
+   ]
+  }
+ ],
+ "initialize_s": 1.51,
+ "tools": {
+  "getReport": [
+   "jfrFilePath"
+  ]
+ },
+ "stdout_noise_lines": 0,
+ "passed": 5,
+ "total_checks": 31
+}

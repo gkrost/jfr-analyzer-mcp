@@ -46,3 +46,7 @@ nb-configuration.xml
 
 # Log files
 jfr-analyzer*
+
+# bench: local recording paths and raw outputs stay out of git (they hold private data)
+bench/recordings.local.json
+bench/raw/
