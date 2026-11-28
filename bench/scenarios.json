@@ -1,0 +1,473 @@
+{
+ "about": "Ground-truth scenarios from the 2026-11-28 field evaluation (docs/field-evaluation-2026-11-28.md). Each scenario names a recording ROLE (mapped to a local path in recordings.local.json), one tool call, and checks against what a manual analysis established. A check that fails today is a tracked gap, not a bench error.",
+ "roles": {
+  "od-r1": "OneDrive daemon, JDK 25, 2 h idle (13 MB)",
+  "od-r2": "OneDrive daemon, Zulu 27, upload burst of 1,061 files, reassembled (36 MB)",
+  "od-r3": "OneDrive daemon, Zulu 27, 2 h idle (15 MB)",
+  "ix-r1": "Internxt daemon, JDK 25, light load (19 MB)",
+  "ix-r2": "Internxt daemon, Zulu 27, retry storm on a full drive, reassembled (98 MB)",
+  "ix-r3": "Internxt daemon, Zulu 27, paused with 606 uploads pending (20 MB)",
+  "missing": "a path that does not exist",
+  "repo-dir": "a JFR disk repository directory (chunk files of a JVM that died)",
+  "open-chunk": "the unfinished last chunk of that repository"
+ },
+ "scenarios": [
+  {
+   "id": "R01",
+   "title": "Report on an idle recording is ranked and clean",
+   "tool": "getReport",
+   "role": "od-r3",
+   "args": {},
+   "checks": [
+    {
+     "name": "no 'Ignored' rules by default",
+     "kind": "not_contains",
+     "pattern": "\\bIgnored\\b"
+    },
+    {
+     "name": "no 'null' texts",
+     "kind": "not_contains",
+     "pattern": ":\\s*null\\b|_TEXT_OK"
+    },
+    {
+     "name": "severity shown",
+     "kind": "contains",
+     "pattern": "\\b(WARNING|INFO)\\b"
+    },
+    {
+     "name": "compact (<= 6000 chars)",
+     "kind": "max_chars",
+     "max": 6000
+    }
+   ]
+  },
+  {
+   "id": "R02",
+   "title": "Report on the storm recording flags exceptions and redacts the user",
+   "tool": "getReport",
+   "role": "ix-r2",
+   "args": {},
+   "checks": [
+    {
+     "name": "exception rate visible in the default report",
+     "kind": "contains",
+     "pattern": "exception"
+    },
+    {
+     "name": "duplicated flag found",
+     "kind": "contains",
+     "pattern": "Duplicat"
+    },
+    {
+     "name": "no OS user name in output",
+     "kind": "not_contains_private",
+     "terms": "user"
+    },
+    {
+     "name": "no account-derived profile slug in output",
+     "kind": "not_contains_private",
+     "terms": "account_slugs"
+    }
+   ]
+  },
+  {
+   "id": "R03",
+   "title": "Report on a JDK 25 recording works",
+   "tool": "getReport",
+   "role": "od-r1",
+   "args": {},
+   "checks": [
+    {
+     "name": "rules returned",
+     "kind": "min_lines",
+     "min": 5
+    }
+   ]
+  },
+  {
+   "id": "E01",
+   "title": "Missing file is a tool error with a message",
+   "tool": "getReport",
+   "role": "missing",
+   "args": {},
+   "checks": [
+    {
+     "name": "isError with message",
+     "kind": "is_error_with_message",
+     "min_len": 15
+    }
+   ]
+  },
+  {
+   "id": "E02",
+   "title": "A repository directory is a tool error with a message",
+   "tool": "getReport",
+   "role": "repo-dir",
+   "args": {},
+   "checks": [
+    {
+     "name": "isError with message",
+     "kind": "is_error_with_message",
+     "min_len": 15
+    }
+   ]
+  },
+  {
+   "id": "E03",
+   "title": "An unfinished trailing chunk is still analysed (JMC reads the complete events)",
+   "tool": "getReport",
+   "role": "open-chunk",
+   "args": {},
+   "checks": [
+    {
+     "name": "rules returned",
+     "kind": "min_lines",
+     "min": 1
+    }
+   ]
+  },
+  {
+   "id": "E04",
+   "title": "A JFR repository directory is analysed (roadmap S4)",
+   "tool": "getReport",
+   "role": "repo-dir",
+   "args": {},
+   "checks": [
+    {
+     "name": "rules returned for the assembled repository",
+     "kind": "min_lines",
+     "min": 3
+    }
+   ]
+  },
+  {
+   "id": "Q01",
+   "title": "Event types of the storm recording, custom events included",
+   "tool": "eventTypes",
+   "role": "ix-r2",
+   "args": {},
+   "checks": [
+    {
+     "name": "lists jdk.ExecutionSample",
+     "kind": "contains",
+     "pattern": "jdk\\.ExecutionSample"
+    },
+    {
+     "name": "lists the app's custom event",
+     "kind": "contains",
+     "pattern": "org\\.krost\\.unidrive\\.StateDatabaseHold"
+    }
+   ]
+  },
+  {
+   "id": "G01",
+   "title": "Storm: exceptions by class find the space refusals",
+   "tool": "aggregate",
+   "role": "ix-r2",
+   "args": {
+    "type": "jdk.JavaExceptionThrow",
+    "groupBy": "field",
+    "field": "thrownClass",
+    "top": 10
+   },
+   "checks": [
+    {
+     "name": "InsufficientRemoteSpaceException >= 10000",
+     "kind": "count_at_least",
+     "pattern": "InsufficientRemoteSpaceException",
+     "min": 10000
+    }
+   ]
+  },
+  {
+   "id": "G02",
+   "title": "Storm: exceptions over time show the storm (10-min buckets)",
+   "tool": "timeseries",
+   "role": "ix-r2",
+   "args": {
+    "type": "jdk.JavaExceptionThrow",
+    "bucketSeconds": 600
+   },
+   "checks": [
+    {
+     "name": ">= 10 buckets",
+     "kind": "min_lines",
+     "min": 10
+    }
+   ]
+  },
+  {
+   "id": "G03",
+   "title": "Tombstone sweep: hottest application stack (cold load)",
+   "tool": "aggregate",
+   "role": "ix-r2",
+   "args": {
+    "type": "jdk.ExecutionSample",
+    "groupBy": "stack",
+    "depth": 6,
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "UploadTombstoneStore in the top groups",
+     "kind": "in_top_lines",
+     "pattern": "UploadTombstoneStore",
+     "n": 40
+    }
+   ]
+  },
+  {
+   "id": "G03b",
+   "title": "Same query again (cache hit)",
+   "tool": "aggregate",
+   "role": "ix-r2",
+   "args": {
+    "type": "jdk.ExecutionSample",
+    "groupBy": "stack",
+    "depth": 6,
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "UploadTombstoneStore in the top groups",
+     "kind": "in_top_lines",
+     "pattern": "UploadTombstoneStore",
+     "n": 40
+    }
+   ]
+  },
+  {
+   "id": "G04",
+   "title": "Paused daemon: the status snapshot dominates CPU",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "args": {
+    "type": "jdk.ExecutionSample",
+    "groupBy": "stack",
+    "depth": 8,
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "takeUploadSnapshot / isIgnored in the top groups",
+     "kind": "in_top_lines",
+     "pattern": "takeUploadSnapshot|isIgnored|UploadIgnore",
+     "n": 40
+    }
+   ]
+  },
+  {
+   "id": "G05",
+   "title": "Paused daemon: allocation by stack, weighted",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "args": {
+    "type": "jdk.ObjectAllocationSample",
+    "groupBy": "stack",
+    "weightField": "weight",
+    "depth": 8,
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "snapshot or glob matching in the top groups",
+     "kind": "in_top_lines",
+     "pattern": "takeUploadSnapshot|GlobPattern|UploadIgnore",
+     "n": 40
+    }
+   ]
+  },
+  {
+   "id": "G06",
+   "title": "Idle IPC: parks by thread show the 1 s recheck",
+   "tool": "aggregate",
+   "role": "od-r3",
+   "args": {
+    "type": "jdk.ThreadPark",
+    "groupBy": "thread",
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "an ipc-io thread in the top 5",
+     "kind": "in_top_lines",
+     "pattern": "ipc-io",
+     "n": 7
+    }
+   ]
+  },
+  {
+   "id": "G07",
+   "title": "Websocket reconnects: ConnectException count",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "args": {
+    "type": "jdk.JavaExceptionThrow",
+    "groupBy": "field",
+    "field": "thrownClass",
+    "top": 15
+   },
+   "checks": [
+    {
+     "name": "ConnectException >= 100",
+     "kind": "count_at_least",
+     "pattern": "ConnectException",
+     "min": 100
+    }
+   ]
+  },
+  {
+   "id": "G08",
+   "title": "Upload burst: GC causes show humongous allocation",
+   "tool": "aggregate",
+   "role": "od-r2",
+   "args": {
+    "type": "jdk.GarbageCollection",
+    "groupBy": "field",
+    "field": "cause",
+    "top": 10
+   },
+   "checks": [
+    {
+     "name": "G1 Humongous Allocation >= 30",
+     "kind": "count_at_least",
+     "pattern": "Humongous",
+     "min": 30
+    }
+   ]
+  },
+  {
+   "id": "G09",
+   "title": "Upload burst: monitor contention by class, weighted by duration",
+   "tool": "aggregate",
+   "role": "od-r2",
+   "args": {
+    "type": "jdk.JavaMonitorEnter",
+    "groupBy": "field",
+    "field": "monitorClass",
+    "weightField": "duration",
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "StateDatabase is the contended monitor",
+     "kind": "in_top_lines",
+     "pattern": "StateDatabase",
+     "n": 4
+    }
+   ]
+  },
+  {
+   "id": "G10",
+   "title": "Upload burst: the app's custom lock-hold event by method",
+   "tool": "aggregate",
+   "role": "od-r2",
+   "args": {
+    "type": "org.krost.unidrive.StateDatabaseHold",
+    "groupBy": "field",
+    "field": "method",
+    "weightField": "heldNanos",
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "batch / upsertEntry / recordUploadHandle in top",
+     "kind": "in_top_lines",
+     "pattern": "batch|upsertEntry|recordUploadHandle",
+     "n": 6
+    }
+   ]
+  },
+  {
+   "id": "G11",
+   "title": "TLS per poll: JDK security frames reachable in stack aggregation",
+   "tool": "aggregate",
+   "role": "od-r3",
+   "args": {
+    "type": "jdk.ExecutionSample",
+    "groupBy": "stack",
+    "depth": 12,
+    "top": 10
+   },
+   "checks": [
+    {
+     "name": "sun.security frames visible (needs a library/JDK frame option)",
+     "kind": "contains",
+     "pattern": "sun\\.security|SSLSocket|ssl"
+    }
+   ]
+  },
+  {
+   "id": "G12",
+   "title": "Socket reads by host, weighted by duration",
+   "tool": "aggregate",
+   "role": "od-r3",
+   "args": {
+    "type": "jdk.SocketRead",
+    "groupBy": "field",
+    "field": "host",
+    "weightField": "duration",
+    "top": 5
+   },
+   "checks": [
+    {
+     "name": "graph.microsoft.com listed",
+     "kind": "contains",
+     "pattern": "graph\\.microsoft\\.com"
+    }
+   ]
+  },
+  {
+   "id": "P01",
+   "title": "Privacy: environment-variable events are refused or masked",
+   "tool": "events",
+   "role": "ix-r2",
+   "args": {
+    "type": "jdk.InitialEnvironmentVariable",
+    "limit": 5
+   },
+   "checks": [
+    {
+     "name": "no environment value in clear text",
+     "kind": "field_values_masked",
+     "field": "value"
+    }
+   ]
+  },
+  {
+   "id": "P02",
+   "title": "Privacy: process command lines are refused or masked",
+   "tool": "events",
+   "role": "ix-r2",
+   "args": {
+    "type": "jdk.SystemProcess",
+    "limit": 5
+   },
+   "checks": [
+    {
+     "name": "no command line in clear text",
+     "kind": "field_values_masked",
+     "field": "commandLine"
+    }
+   ]
+  },
+  {
+   "id": "P03",
+   "title": "Privacy: thread names with the account slug are masked in aggregations",
+   "tool": "aggregate",
+   "role": "ix-r3",
+   "args": {
+    "type": "jdk.ThreadPark",
+    "groupBy": "thread",
+    "top": 40
+   },
+   "checks": [
+    {
+     "name": "no account-derived slug",
+     "kind": "not_contains_private",
+     "terms": "account_slugs"
+    }
+   ]
+  }
+ ]
+}
