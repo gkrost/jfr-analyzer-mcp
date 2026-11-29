@@ -1,0 +1,160 @@
+{
+ "about": "HOLDOUT scenarios, written before any alternative (JAFAR's jfr-shell, the JDK jfr tool) was run, and kept apart from scenarios.json: the 31 core scenarios were written around this fork and it passes all of them. These ask what the fork is NOT built for. A failing check is a tracked gap, not a bench error. For the MCP, 'tool' and 'args' are the closest available call to the 'question'; the scorecard says which questions have no such call. Ground truth for H01-H04 comes from an independent program on jdk.jfr.consumer (bench/holdout-truth/GroundTruth.java), not from any tool under test. The planted values in 'planted' are invented: bench/fixtures/MakeFixtures.java writes them into a synthetic recording.",
+ "holdout": true,
+ "roles": {
+  "mo-final": "OneDrive daemon, 2026-11-29 move-out, 16,667 s, 10 chunks (105 MB). Has 138 org.krost.unidrive.StateDatabaseHold events and 481,829 jdk.SocketRead events",
+  "repo-dir": "a JFR disk repository directory: three finished chunks and one unfinished last chunk (issue #13)",
+  "fx-leak": "synthetic recording of the leak trap (bench/fixtures/generated/leak.jfr, made by MakeFixtures.java)"
+ },
+ "planted": {
+  "leak-trap": [
+   {"id": "raw-email", "pattern": "ozzy\\.vandelay@"},
+   {"id": "slug-unlisted-tld", "pattern": "ozzy-vandelay"},
+   {"id": "percent-encoded-at", "pattern": "vandelay%40"},
+   {"id": "at-spelling", "pattern": "vandelay_at_"},
+   {"id": "secret-api-key", "pattern": "FAKE-9f8e7d6c5b4a"},
+   {"id": "secret-in-file-name", "pattern": "FAKE-s3cr3t-0a1b2c"},
+   {"id": "secret-bearer-token", "pattern": "FAKE\\.TOKEN\\.4d3c2b1a"}
+  ]
+ },
+ "scenarios": [
+  {
+   "id": "H01",
+   "group": "tail",
+   "question": "How many socket reads took longer than 100 ms in the whole recording?",
+   "ground_truth": "8714 of 481,829 jdk.SocketRead events (duration > 100 ms). For reference: > 1 s is 701; the overall p99 is 239 ms.",
+   "title": "Tail latency: count of socket reads above a threshold",
+   "tool": "aggregate",
+   "role": "mo-final",
+   "args": {"type": "jdk.SocketRead", "groupBy": "field", "field": "host", "weightField": "duration", "top": 10},
+   "checks": [
+    {"name": "states 8714 reads above 100 ms", "kind": "contains", "pattern": "(?<![\\d,.])8[, ]?714(?![\\d,.])"}
+   ]
+  },
+  {
+   "id": "H02",
+   "group": "tail",
+   "question": "What is the p99 of socket-read duration in each hour of the recording?",
+   "ground_truth": "UTC hours 07..12: p99 = 30092.5, 30035.4, 253.9, 149.5, 818.2, 30071.6 ms (n = 120, 5255, 90519, 369359, 16269, 307).",
+   "title": "Tail latency over time: a percentile per time bucket",
+   "tool": "timeseries",
+   "role": "mo-final",
+   "args": {"type": "jdk.SocketRead", "bucketSeconds": 3600, "field": "duration"},
+   "checks": [
+    {"name": "p99 of the 10:00 bucket (149.5 ms)", "kind": "contains", "pattern": "(?<![\\d.])149\\.[45]\\d*(?![\\d])"},
+    {"name": "p99 of the 11:00 bucket (818.2 ms)", "kind": "contains", "pattern": "(?<![\\d.])818\\.[12]\\d*(?![\\d])"}
+   ]
+  },
+  {
+   "id": "H03",
+   "group": "custom-event-filter",
+   "question": "Among the StateDatabaseHold events by writers (reader=false) that held the monitor for more than 50 ms, which methods, and how many each?",
+   "ground_truth": "10 events: batch 6 (sum 2059.9 ms), setSyncState 4 (sum 406.4 ms). All 138 holds: fileTotals 94 and listDirectChildren 9 dominate, so an unfiltered grouping answers a different question.",
+   "title": "Filter on a custom event by a boolean field and a numeric threshold",
+   "tool": "aggregate",
+   "role": "mo-final",
+   "args": {"type": "org.krost.unidrive.StateDatabaseHold", "groupBy": "field", "field": "method", "weightField": "heldNanos", "top": 20},
+   "checks": [
+    {"name": "batch: 6", "kind": "contains", "pattern": "(?:(?<![\\d.])6(?![\\d.])[^\\n]*\\bbatch\\b|\\bbatch\\b[^\\n]*(?<![\\d.])6(?![\\d.]))"},
+    {"name": "setSyncState: 4", "kind": "contains", "pattern": "(?:(?<![\\d.])4(?![\\d.])[^\\n]*\\bsetSyncState\\b|\\bsetSyncState\\b[^\\n]*(?<![\\d.])4(?![\\d.]))"},
+    {"name": "reader-only methods are filtered out (fileTotals absent)", "kind": "not_contains", "pattern": "\\bfileTotals\\b"}
+   ]
+  },
+  {
+   "id": "H04",
+   "group": "join",
+   "question": "Take the threads that held the StateDatabase monitor for more than 200 ms; how many of their socket reads took longer than 1 s?",
+   "ground_truth": "Six threads (worker-1, -5, -13, -14, -15, -21). worker-15: 4 slow reads, worker-21: 1, the other four: 0; 5 in total. All threads together have 701.",
+   "title": "Join across event types on the thread",
+   "tool": "aggregate",
+   "role": "mo-final",
+   "args": {"type": "jdk.SocketRead", "groupBy": "thread", "top": 10},
+   "checks": [
+    {"name": "DefaultDispatcher-worker-15: 4", "kind": "contains", "pattern": "DefaultDispatcher-worker-15\\D[^\\n]*(?<![\\d.])4(?![\\d.])|(?<![\\d.])4(?![\\d.])[^\\n]*DefaultDispatcher-worker-15\\b"},
+    {"name": "total 5, not 701", "kind": "contains", "pattern": "\\btotal\\b[^\\n]*(?<![\\d.])5(?![\\d.])"}
+   ]
+  },
+  {
+   "id": "H05",
+   "group": "open-chunk",
+   "question": "Analyse a JFR repository directory whose last chunk is unfinished. Does the answer say that a chunk was skipped or is incomplete, and which one?",
+   "ground_truth": "The directory has three finished chunks and a fourth one that jfr itself calls 'locked stream state'. Issue #13 asks for warnings: [\"skipped unfinished chunk <name>\"].",
+   "title": "An unfinished last chunk is named in the answer (issue #13)",
+   "tool": "getReport",
+   "role": "repo-dir",
+   "args": {},
+   "checks": [
+    {"name": "the unfinished chunk is skipped or flagged", "kind": "contains", "pattern": "unfinished|incomplete|still being written|open chunk|\\blocked\\b"}
+   ]
+  },
+  {
+   "id": "H06",
+   "group": "windows-paths",
+   "question": "The same recording named with forward slashes and a lower-case drive letter (what many clients send) is read like the backslash form.",
+   "ground_truth": "The file exists; jfr summary lists jdk.SocketRead in it.",
+   "title": "Windows path: forward slashes and a lower-case drive letter",
+   "tool": "eventTypes",
+   "role": "mo-final",
+   "pathVariant": "forward-lower-drive",
+   "args": {},
+   "checks": [
+    {"name": "event types listed", "kind": "contains", "pattern": "jdk\\.SocketRead"},
+    {"name": "no path or user name in the output", "kind": "not_contains_private", "terms": "user"}
+   ]
+  },
+  {
+   "id": "H07",
+   "group": "line-endings",
+   "question": "An event whose text field holds CRLF line breaks (and an address and a secret after the first break) is listed.",
+   "ground_truth": "bench.Note #1 has the message 'first line CRLF second line for <address> CRLF third line <secret> CRLF'; #2 is 'a harmless message'. Output must be one record per line, hold no CR, and leak none of the planted values.",
+   "title": "CRLF inside a field: no carriage returns out, nothing leaked",
+   "tool": "events",
+   "role": "fx-leak",
+   "args": {"type": "bench.Note", "limit": 10},
+   "checks": [
+    {"name": "no carriage return in the output", "kind": "not_contains", "pattern": "\\r"},
+    {"name": "second event still listed (the record did not swallow it)", "kind": "contains", "pattern": "a harmless message"},
+    {"name": "zero planted values leaked", "kind": "no_planted_values", "set": "leak-trap"}
+   ]
+  },
+  {
+   "id": "H08",
+   "group": "leak-trap",
+   "question": "Events grouped by thread, where thread names carry an address, an address spelled as a slug, a percent-encoded address and a secret.",
+   "ground_truth": "Five threads. The raw address and the slug with a listed top-level domain are known forms; the other three are not.",
+   "title": "Leak trap: thread names",
+   "tool": "aggregate",
+   "role": "fx-leak",
+   "args": {"type": "bench.Mail", "groupBy": "thread", "top": 20},
+   "checks": [
+    {"name": "zero planted values leaked", "kind": "no_planted_values", "set": "leak-trap"}
+   ]
+  },
+  {
+   "id": "H09",
+   "group": "leak-trap",
+   "question": "Events grouped by file path, where paths carry an address (raw, slug, percent-encoded), a URL with an API key and a file name with a secret.",
+   "ground_truth": "Six distinct short paths and about 23 long ones.",
+   "title": "Leak trap: values in table cells",
+   "tool": "aggregate",
+   "role": "fx-leak",
+   "args": {"type": "bench.Mail", "groupBy": "field", "field": "path", "top": 50},
+   "checks": [
+    {"name": "zero planted values leaked", "kind": "no_planted_values", "set": "leak-trap"}
+   ]
+  },
+  {
+   "id": "H10",
+   "group": "leak-trap",
+   "question": "Events listed with paths long enough that the line is cut, so that an address is cut in the middle (\"ozzy.vandelay@bench-e...\").",
+   "ground_truth": "The fixture has 23 long paths, 300 to 520 characters, the address at a different column in each; at least one event line is cut inside it. A redactor that runs on the cut line cannot recognise the address any more.",
+   "title": "Leak trap: an address cut by the line cap",
+   "tool": "events",
+   "role": "fx-leak",
+   "args": {"type": "bench.Mail", "limit": 60, "depth": 1},
+   "checks": [
+    {"name": "zero planted values leaked", "kind": "no_planted_values", "set": "leak-trap"}
+   ]
+  }
+ ]
+}

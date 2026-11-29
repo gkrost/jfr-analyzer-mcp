@@ -5,7 +5,8 @@
  "ix-r1": "C:\\path\\to\\internxt-light-jdk25.jfr",
  "ix-r2": "C:\\path\\to\\internxt-storm-assembled.jfr",
  "ix-r3": "C:\\path\\to\\internxt-paused.jfr",
- "missing": "C:\\path\\to\\does-not-exist.jfr",
+ "mo-final": "C:\\path\\to\\move-out-onedrive-final.jfr",
+ "missing":"C:\\path\\to\\does-not-exist.jfr",
  "repo-dir": "C:\\path\\to\\jfr-repository-dir",
  "open-chunk": "C:\\path\\to\\jfr-repository-dir\\unfinished-last-chunk.jfr",
  "_private_terms": {

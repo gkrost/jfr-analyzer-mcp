@@ -14,6 +14,20 @@ import argparse, json, os, re, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRIVATE_TERMS = {}
+PLANTED = {}  # set name -> [{"id", "pattern"}]: invented values the output must not contain (holdout.json)
+FIXTURES = os.path.join(HERE, "fixtures", "generated")
+
+
+def path_variant(path, variant):
+    """The same file spelled the way other Windows clients spell it."""
+    if variant == "forward-lower-drive":
+        p = path.replace("\\", "/")
+        return p[0].lower() + p[1:] if len(p) > 1 and p[1] == ":" else p
+    if variant == "extended-prefix":
+        return "\\\\?\\" + path
+    if variant == "trailing-separator":
+        return path.rstrip("\\/") + "\\"
+    raise ValueError("unknown pathVariant " + variant)
 
 
 class Server:
@@ -101,6 +115,13 @@ def run_check(check, txt, is_error, err):
             return False, "no private terms configured"
         hits = sum(1 for t in terms if re.search(re.escape(t), txt, re.I))
         return hits == 0, f"{hits} of {len(terms)} private terms present"
+    if kind == "no_planted_values":
+        # the planted values are invented (bench/fixtures/MakeFixtures.java); the detail names ids, never values
+        planted = PLANTED[check["set"]]
+        hit = {p["id"]: len(re.findall(p["pattern"], txt, re.I)) for p in planted}
+        leaked = {k: v for k, v in hit.items() if v}
+        return not leaked, (f"leaked {len(leaked)} of {len(planted)} values, {sum(leaked.values())} occurrences"
+                            + (": " + ", ".join(sorted(leaked)) if leaked else ""))
     if kind == "in_top_lines":
         lines = [l for l in txt.splitlines() if l.strip()][check.get("skip", 0):check.get("skip", 0) + check["n"]]
         ok = any(re.search(check["pattern"], l, re.I) for l in lines)
@@ -140,6 +161,11 @@ def main():
     scen = json.load(open(a.scenarios, encoding="utf-8"))
     recs = json.load(open(a.recordings, encoding="utf-8"))
     PRIVATE_TERMS.update(recs.pop("_private_terms", {}))
+    PLANTED.update(scen.get("planted", {}))
+    # synthetic fixtures: role "fx-<name>" is bench/fixtures/generated/<name>.jfr (java bench/fixtures/MakeFixtures.java)
+    for role in {s["role"] for s in scen["scenarios"] if s.get("role", "").startswith("fx-")}:
+        recs.setdefault(role, os.path.join(FIXTURES, role[3:] + ".jfr"))
+    variants = {}
     srv = Server(a.java, a.jar)
     out = {"label": a.label, "jar": os.path.basename(a.jar), "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "scenarios": []}
     try:
@@ -159,6 +185,14 @@ def main():
                 path = recs.get(s["role"])
                 if path is None:
                     r.update(status="skipped", reason="role not mapped"); out["scenarios"].append(r); continue
+                if not os.path.exists(path) and s["role"] != "missing":
+                    # a recording that is gone is not a tool failure: leave it out of the totals and say so
+                    r.update(status="skipped", reason="recording file not found"); out["scenarios"].append(r)
+                    print(f"{s['id']}: skipped (recording file not found)"); continue
+                if s.get("pathVariant"):
+                    r["pathVariant"] = s["pathVariant"]
+                    path = path_variant(path, s["pathVariant"])
+                    variants[s["id"]] = path  # scrubbed from the result file like a recording path
                 args["jfrFilePath"] = path
             # drop arguments the tool does not declare (older servers), and note it
             dropped = [k for k in args if k not in tools[s["tool"]]]
@@ -169,7 +203,7 @@ def main():
             checks = []
             for c in s.get("checks", []):
                 ok, detail = run_check(c, txt, is_err, err)
-                checks.append({"name": c["name"], "ok": ok, "detail": scrub(detail, recs)})
+                checks.append({"name": c["name"], "ok": ok, "detail": scrub(detail, {**recs, **variants})})
             r.update(status="ran", seconds=round(dt, 2), chars=len(txt), lines=txt.count("\n") + (1 if txt else 0),
                      is_error=is_err, dropped_args=dropped, checks=checks)
             out["scenarios"].append(r)
