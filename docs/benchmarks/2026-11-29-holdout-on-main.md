@@ -29,7 +29,7 @@ python -I bench/run_bench.py --jar target/jfr-analyzer-mcp-1.0.0-SNAPSHOT-runner
 | Checks passed | **4 / 17** |
 | Scenarios passed in full | **1 / 10** (H06) |
 | Planted values leaked (H07–H10, 7 values) | **H07: 1, H08: 4, H09: 4, H10: 7** (distinct values per scenario, out of 7) |
-| Wall time, 10 scenarios | about 8 s (the 105 MB recording loads in 3.1 s on H01 and is cached after) |
+| Wall time, 10 scenarios | 8 s on the first run, 20 s on the re-run in the 0b scorecard (machine load differs; the result file in the repo is the re-run) |
 | stdout noise on the protocol channel | 0 lines |
 
 For H01–H04 the MCP has no call that expresses the question, so the scenario uses the **closest available call** (`aggregate` or `timeseries` with the same event type and weight). The check then asks whether the answer to the question is in the output.
