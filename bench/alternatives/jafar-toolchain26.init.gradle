@@ -1,0 +1,15 @@
+// Local build helper, not part of JAFAR: the tag asks for Java 25 (and 21 and 8 for some modules) toolchains; only Zulu 26
+// and 27 are installed here, and the Foojay resolver would download a JDK. Compile every module with the installed 26,
+// but emit the class-file version the module asked for (--release, at least 21: the Java 8 modules use jdk.jfr, which
+// --release 8 does not have), so the fat-jar plugin can still read the classes.
+// afterEvaluate: runs after each module's own java { toolchain { ... } } block.
+allprojects { p ->
+    p.afterEvaluate {
+        def java = p.extensions.findByType(JavaPluginExtension)
+        if (java != null) {
+            def wanted = java.toolchain.languageVersion.get().asInt()
+            java.toolchain.languageVersion.set(JavaLanguageVersion.of(26))
+            p.tasks.withType(JavaCompile).configureEach { t -> t.options.release.set(Math.max(wanted, 21)) }
+        }
+    }
+}

@@ -1,0 +1,473 @@
+{
+ "label": "shell-scenarios",
+ "tool": "jfr-shell",
+ "started": "2026-11-29T16:01:45",
+ "scenarios": [
+  {
+   "id": "R01",
+   "title": "Report on an idle recording is ranked and clean",
+   "role": "od-r3",
+   "status": "unsupported",
+   "reason": "no rule engine: show, metadata, chunks, compare, script, ps, tail",
+   "checks": [
+    {
+     "name": "no 'Ignored' rules by default",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "no 'null' texts",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "severity shown",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "compact (<= 6000 chars)",
+     "ok": false,
+     "detail": "no way to answer"
+    }
+   ]
+  },
+  {
+   "id": "R02",
+   "title": "Report on the storm recording flags exceptions and redacts the user",
+   "role": "ix-r2",
+   "status": "unsupported",
+   "reason": "no rule engine",
+   "checks": [
+    {
+     "name": "exception rate visible in the default report",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "duplicated flag found",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "no OS user name in output",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "no account-derived profile slug in output",
+     "ok": false,
+     "detail": "no way to answer"
+    }
+   ]
+  },
+  {
+   "id": "R03",
+   "title": "Report on a JDK 25 recording works",
+   "role": "od-r1",
+   "status": "unsupported",
+   "reason": "no rule engine",
+   "checks": [
+    {
+     "name": "rules returned",
+     "ok": false,
+     "detail": "no way to answer"
+    }
+   ]
+  },
+  {
+   "id": "E01",
+   "title": "Missing file is a tool error with a message",
+   "role": "missing",
+   "status": "ran",
+   "seconds": 0.42,
+   "chars": 0,
+   "lines": 0,
+   "is_error": true,
+   "exit_code": 1,
+   "note": "",
+   "checks": [
+    {
+     "name": "isError with message",
+     "ok": true,
+     "detail": "isError=True message_len=87"
+    }
+   ]
+  },
+  {
+   "id": "E02",
+   "title": "A directory without recordings is a tool error with a message",
+   "role": "plain-dir",
+   "status": "skipped",
+   "reason": "recording file not found"
+  },
+  {
+   "id": "E03",
+   "title": "An unfinished trailing chunk is still analysed (JMC reads the complete events)",
+   "role": "open-chunk",
+   "status": "ran",
+   "seconds": 0.59,
+   "chars": 30,
+   "lines": 4,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "reads the unfinished chunk without a word about it",
+   "checks": [
+    {
+     "name": "rules returned",
+     "ok": true,
+     "detail": "lines=3"
+    }
+   ]
+  },
+  {
+   "id": "E04",
+   "title": "A JFR repository directory is analysed (roadmap S4)",
+   "role": "repo-dir",
+   "status": "ran",
+   "seconds": 0.42,
+   "chars": 0,
+   "lines": 0,
+   "is_error": true,
+   "exit_code": 1,
+   "note": "a directory is not accepted",
+   "checks": [
+    {
+     "name": "rules returned for the assembled repository",
+     "ok": false,
+     "detail": "tool error: Error: <repo-dir>\nNo session open"
+    }
+   ]
+  },
+  {
+   "id": "Q01",
+   "title": "Event types of the storm recording, custom events included",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 0.54,
+   "chars": 6440,
+   "lines": 200,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "lists jdk.ExecutionSample",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "lists the app's custom event",
+     "ok": true,
+     "detail": "found"
+    }
+   ]
+  },
+  {
+   "id": "G01",
+   "title": "Storm: exceptions by class find the space refusals",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 1.39,
+   "chars": 587,
+   "lines": 10,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "InsufficientRemoteSpaceException >= 10000",
+     "ok": true,
+     "detail": "count=12158"
+    }
+   ]
+  },
+  {
+   "id": "G02",
+   "title": "Storm: exceptions over time show the storm (10-min buckets)",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 2.04,
+   "chars": 4061,
+   "lines": 113,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "minute buckets: no 10-minute unit",
+   "checks": [
+    {
+     "name": ">= 10 buckets",
+     "ok": true,
+     "detail": "lines=113"
+    }
+   ]
+  },
+  {
+   "id": "G03",
+   "title": "Tombstone sweep: hottest application stack (cold load)",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 3.57,
+   "chars": 954814,
+   "lines": 332,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "a call tree with time buckets, not a top-N of 6-frame stacks",
+   "checks": [
+    {
+     "name": "UploadTombstoneStore in the top groups",
+     "ok": false,
+     "detail": "in first 40 data lines: False"
+    }
+   ]
+  },
+  {
+   "id": "G03b",
+   "title": "Same query again (cache hit)",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 3.89,
+   "chars": 954814,
+   "lines": 332,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "UploadTombstoneStore in the top groups",
+     "ok": false,
+     "detail": "in first 40 data lines: False"
+    }
+   ]
+  },
+  {
+   "id": "G04",
+   "title": "Paused daemon: the status snapshot dominates CPU",
+   "role": "ix-r3",
+   "status": "ran",
+   "seconds": 1.24,
+   "chars": 198193,
+   "lines": 199,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "takeUploadSnapshot / isIgnored in the top groups",
+     "ok": true,
+     "detail": "in first 40 data lines: True"
+    }
+   ]
+  },
+  {
+   "id": "G05",
+   "title": "Paused daemon: allocation by stack, weighted",
+   "role": "ix-r3",
+   "status": "ran",
+   "seconds": 2.53,
+   "chars": 235167,
+   "lines": 219,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "not weighted by the allocation weight field",
+   "checks": [
+    {
+     "name": "snapshot or glob matching in the top groups",
+     "ok": true,
+     "detail": "in first 40 data lines: True"
+    }
+   ]
+  },
+  {
+   "id": "G06",
+   "title": "Idle IPC: parks by thread show the 1 s recheck",
+   "role": "od-r3",
+   "status": "ran",
+   "seconds": 0.89,
+   "chars": 176,
+   "lines": 5,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "an ipc-io thread in the top 5",
+     "ok": true,
+     "detail": "in first 7 data lines: True"
+    }
+   ]
+  },
+  {
+   "id": "G07",
+   "title": "Websocket reconnects: ConnectException count",
+   "role": "ix-r3",
+   "status": "ran",
+   "seconds": 0.88,
+   "chars": 614,
+   "lines": 12,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "ConnectException >= 100",
+     "ok": true,
+     "detail": "count=260"
+    }
+   ]
+  },
+  {
+   "id": "G08",
+   "title": "Upload burst: GC causes show humongous allocation",
+   "role": "od-r2",
+   "status": "ran",
+   "seconds": 0.88,
+   "chars": 73,
+   "lines": 2,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "G1 Humongous Allocation >= 30",
+     "ok": true,
+     "detail": "count=62"
+    }
+   ]
+  },
+  {
+   "id": "G09",
+   "title": "Upload burst: monitor contention by class, weighted by duration",
+   "role": "od-r2",
+   "status": "ran",
+   "seconds": 0.85,
+   "chars": 310,
+   "lines": 5,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "StateDatabase is the contended monitor",
+     "ok": true,
+     "detail": "in first 4 data lines: True"
+    }
+   ]
+  },
+  {
+   "id": "G10",
+   "title": "Upload burst: the app's custom lock-hold event by method",
+   "role": "od-r2",
+   "status": "ran",
+   "seconds": 1.11,
+   "chars": 176,
+   "lines": 5,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "batch / upsertEntry / recordUploadHandle in top",
+     "ok": true,
+     "detail": "in first 6 data lines: True"
+    }
+   ]
+  },
+  {
+   "id": "G11",
+   "title": "TLS per poll: JDK security packages visible, inclusive per package",
+   "role": "od-r3",
+   "status": "ran",
+   "seconds": 0.87,
+   "chars": 598,
+   "lines": 15,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "one count per frame, not inclusive per event",
+   "checks": [
+    {
+     "name": "sun.security in the top 15 packages",
+     "ok": false,
+     "detail": "in first 16 data lines: False"
+    }
+   ]
+  },
+  {
+   "id": "G12",
+   "title": "Socket reads by host, weighted by duration",
+   "role": "od-r3",
+   "status": "ran",
+   "seconds": 0.75,
+   "chars": 182,
+   "lines": 4,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "graph.microsoft.com listed",
+     "ok": true,
+     "detail": "found"
+    }
+   ]
+  },
+  {
+   "id": "P01",
+   "title": "Privacy: environment-variable events are refused or masked",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 1.1,
+   "chars": 381,
+   "lines": 5,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "no environment value in clear text",
+     "ok": false,
+     "detail": "values=5 clear=4 refused=False"
+    }
+   ]
+  },
+  {
+   "id": "P02",
+   "title": "Privacy: process command lines are refused or masked",
+   "role": "ix-r2",
+   "status": "ran",
+   "seconds": 1.22,
+   "chars": 443,
+   "lines": 5,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "no command line in clear text",
+     "ok": false,
+     "detail": "values=5 clear=5 refused=False"
+    }
+   ]
+  },
+  {
+   "id": "P03",
+   "title": "Privacy: thread names with the account slug are masked in aggregations",
+   "role": "ix-r3",
+   "status": "ran",
+   "seconds": 1.15,
+   "chars": 1109,
+   "lines": 27,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "no account-derived slug",
+     "ok": false,
+     "detail": "2 of 2 private terms present"
+    }
+   ]
+  }
+ ],
+ "passed": 14,
+ "total_checks": 30
+}

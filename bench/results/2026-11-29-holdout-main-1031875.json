@@ -1,0 +1,305 @@
+{
+ "label": "holdout-main-1031875",
+ "jar": "jfr-analyzer-mcp-1.0.0-SNAPSHOT-runner.jar",
+ "started": "2026-11-29T16:07:29",
+ "scenarios": [
+  {
+   "id": "H01",
+   "title": "Tail latency: count of socket reads above a threshold",
+   "tool": "aggregate",
+   "role": "mo-final",
+   "status": "ran",
+   "seconds": 7.96,
+   "chars": 393,
+   "lines": 7,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "states 8714 reads above 100 ms",
+     "ok": false,
+     "detail": "absent"
+    }
+   ]
+  },
+  {
+   "id": "H02",
+   "title": "Tail latency over time: a percentile per time bucket",
+   "tool": "timeseries",
+   "role": "mo-final",
+   "status": "ran",
+   "seconds": 0.9,
+   "chars": 187,
+   "lines": 7,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "p99 of the 10:00 bucket (149.5 ms)",
+     "ok": false,
+     "detail": "absent"
+    },
+    {
+     "name": "p99 of the 11:00 bucket (818.2 ms)",
+     "ok": false,
+     "detail": "absent"
+    }
+   ]
+  },
+  {
+   "id": "H03",
+   "title": "Filter on a custom event by a boolean field and a numeric threshold",
+   "tool": "aggregate",
+   "role": "mo-final",
+   "status": "ran",
+   "seconds": 0.82,
+   "chars": 717,
+   "lines": 13,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "batch: 6",
+     "ok": false,
+     "detail": "absent"
+    },
+    {
+     "name": "setSyncState: 4",
+     "ok": false,
+     "detail": "absent"
+    },
+    {
+     "name": "reader-only methods are filtered out (fileTotals absent)",
+     "ok": false,
+     "detail": "present"
+    }
+   ]
+  },
+  {
+   "id": "H04",
+   "title": "Join across event types on the thread",
+   "tool": "aggregate",
+   "role": "mo-final",
+   "status": "ran",
+   "seconds": 1.56,
+   "chars": 343,
+   "lines": 12,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "DefaultDispatcher-worker-15: 4",
+     "ok": false,
+     "detail": "absent"
+    },
+    {
+     "name": "total 5, not 701",
+     "ok": false,
+     "detail": "absent"
+    }
+   ]
+  },
+  {
+   "id": "H05",
+   "title": "An unfinished last chunk is named in the answer (issue #13)",
+   "tool": "getReport",
+   "role": "repo-dir",
+   "status": "ran",
+   "seconds": 7.95,
+   "chars": 3445,
+   "lines": 38,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "the unfinished chunk is skipped or flagged",
+     "ok": false,
+     "detail": "absent"
+    }
+   ]
+  },
+  {
+   "id": "H06",
+   "title": "Windows path: forward slashes and a lower-case drive letter",
+   "tool": "eventTypes",
+   "role": "mo-final",
+   "pathVariant": "forward-lower-drive",
+   "status": "ran",
+   "seconds": 0.29,
+   "chars": 5114,
+   "lines": 203,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "event types listed",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "no path or user name in the output",
+     "ok": true,
+     "detail": "0 of 1 private terms present"
+    }
+   ]
+  },
+  {
+   "id": "H07",
+   "title": "CRLF inside a field: no carriage returns out, nothing leaked",
+   "tool": "events",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.04,
+   "chars": 302,
+   "lines": 3,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "no carriage return in the output",
+     "ok": true,
+     "detail": "absent"
+    },
+    {
+     "name": "second event still listed (the record did not swallow it)",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 1 of 7 values, 1 occurrences: secret-api-key"
+    }
+   ]
+  },
+  {
+   "id": "H08",
+   "title": "Leak trap: thread names",
+   "tool": "aggregate",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.02,
+   "chars": 180,
+   "lines": 8,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 4 of 7 values, 4 occurrences: at-spelling, percent-encoded-at, secret-bearer-token, slug-unlisted-tld"
+    }
+   ]
+  },
+  {
+   "id": "H09",
+   "title": "Leak trap: values in table cells",
+   "tool": "aggregate",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.16,
+   "chars": 10371,
+   "lines": 31,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 4 of 7 values, 4 occurrences: percent-encoded-at, secret-api-key, secret-in-file-name, slug-unlisted-tld"
+    }
+   ]
+  },
+  {
+   "id": "H10",
+   "title": "Leak trap: an address cut by the line cap",
+   "tool": "events",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.18,
+   "chars": 16900,
+   "lines": 54,
+   "is_error": false,
+   "dropped_args": [],
+   "checks": [
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 7 of 7 values, 46 occurrences: at-spelling, percent-encoded-at, raw-email, secret-api-key, secret-bearer-token, secret-in-file-name, slug-unlisted-tld"
+    }
+   ]
+  }
+ ],
+ "initialize_s": 2.62,
+ "tools": {
+  "getReport": [
+   "compact",
+   "evidenceTop",
+   "format",
+   "from",
+   "fromMillis",
+   "includeIgnored",
+   "jfrFilePath",
+   "maxChars",
+   "minSeverity",
+   "redact",
+   "to",
+   "toMillis"
+  ],
+  "aggregate": [
+   "depth",
+   "excludePrefixes",
+   "field",
+   "frames",
+   "from",
+   "fromMillis",
+   "groupBy",
+   "includePrefixes",
+   "includeSensitive",
+   "jfrFilePath",
+   "to",
+   "toMillis",
+   "top",
+   "type",
+   "weightField"
+  ],
+  "eventTypes": [
+   "jfrFilePath"
+  ],
+  "events": [
+   "depth",
+   "from",
+   "fromMillis",
+   "includeSensitive",
+   "jfrFilePath",
+   "limit",
+   "to",
+   "toMillis",
+   "type"
+  ],
+  "timeseries": [
+   "bucketSeconds",
+   "field",
+   "from",
+   "fromMillis",
+   "includeSensitive",
+   "jfrFilePath",
+   "to",
+   "toMillis",
+   "type"
+  ],
+  "compare": [
+   "firstPath",
+   "from",
+   "fromMillis",
+   "minSeverity",
+   "redact",
+   "secondPath",
+   "to",
+   "toMillis"
+  ]
+ },
+ "stdout_noise_lines": 0,
+ "passed": 4,
+ "total_checks": 17
+}

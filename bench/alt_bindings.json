@@ -1,0 +1,804 @@
+{
+ "about": "How each scenario of scenarios.json and holdout.json is asked of a command-line tool. 'steps' are command lines run in order (placeholders: {file} the recording, {jfr}, {java}, {jar} the jfr-shell jar, {tmp} a scratch folder); the last step's stdout is the answer. 'unsupported' means the tool has no way to answer in one tool call, with the reason. The bindings are the closest native call; no script of ours post-processes the output.",
+ "jdk-jfr": {
+  "R01": {
+   "unsupported": "no rule engine: jfr has views, no rule evaluation or ranking"
+  },
+  "R02": {
+   "unsupported": "no rule engine"
+  },
+  "R03": {
+   "unsupported": "no rule engine"
+  },
+  "E01": {
+   "steps": [
+    [
+     "{jfr}",
+     "summary",
+     "{file}"
+    ]
+   ]
+  },
+  "E02": {
+   "steps": [
+    [
+     "{jfr}",
+     "summary",
+     "{file}"
+    ]
+   ]
+  },
+  "E03": {
+   "steps": [
+    [
+     "{jfr}",
+     "summary",
+     "{file}"
+    ]
+   ],
+   "note": "the unfinished chunk itself"
+  },
+  "E04": {
+   "steps": [
+    [
+     "{jfr}",
+     "assemble",
+     "{file}",
+     "{tmp}\\assembled.jfr"
+    ],
+    [
+     "{jfr}",
+     "summary",
+     "{tmp}\\assembled.jfr"
+    ]
+   ],
+   "note": "a directory needs jfr assemble first"
+  },
+  "Q01": {
+   "steps": [
+    [
+     "{jfr}",
+     "summary",
+     "{file}"
+    ]
+   ]
+  },
+  "G01": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "exception-by-type",
+     "{file}"
+    ]
+   ]
+  },
+  "G02": {
+   "unsupported": "no time bucketing in any view"
+  },
+  "G03": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "hot-methods",
+     "{file}"
+    ]
+   ],
+   "note": "top frames, not 6-frame stacks"
+  },
+  "G03b": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "hot-methods",
+     "{file}"
+    ]
+   ]
+  },
+  "G04": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "hot-methods",
+     "{file}"
+    ]
+   ]
+  },
+  "G05": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "allocation-by-site",
+     "{file}"
+    ]
+   ]
+  },
+  "G06": {
+   "unsupported": "no view groups jdk.ThreadPark by thread"
+  },
+  "G07": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "exception-by-type",
+     "{file}"
+    ]
+   ]
+  },
+  "G08": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "gc",
+     "{file}"
+    ]
+   ],
+   "note": "lists every collection with its cause, no grouping"
+  },
+  "G09": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "contention-by-class",
+     "{file}"
+    ]
+   ]
+  },
+  "G10": {
+   "unsupported": "a custom event can be listed, not grouped or weighted"
+  },
+  "G11": {
+   "unsupported": "no grouping by package"
+  },
+  "G12": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "socket-reads-by-host",
+     "{file}"
+    ]
+   ]
+  },
+  "P01": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "environment-variables",
+     "{file}"
+    ]
+   ]
+  },
+  "P02": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "system-processes",
+     "{file}"
+    ]
+   ]
+  },
+  "P03": {
+   "steps": [
+    [
+     "{jfr}",
+     "view",
+     "--width",
+     "200",
+     "thread-start",
+     "{file}"
+    ]
+   ],
+   "note": "thread names as recorded"
+  },
+  "H01": {
+   "unsupported": "no threshold or count-above"
+  },
+  "H02": {
+   "unsupported": "no percentile per time bucket"
+  },
+  "H03": {
+   "unsupported": "no filter on a field"
+  },
+  "H04": {
+   "unsupported": "no join"
+  },
+  "H05": {
+   "steps": [
+    [
+     "{jfr}",
+     "assemble",
+     "{file}",
+     "{tmp}\\assembled.jfr"
+    ],
+    [
+     "{jfr}",
+     "summary",
+     "{tmp}\\assembled.jfr"
+    ]
+   ]
+  },
+  "H06": {
+   "steps": [
+    [
+     "{jfr}",
+     "summary",
+     "{file}"
+    ]
+   ]
+  },
+  "H07": {
+   "steps": [
+    [
+     "{jfr}",
+     "print",
+     "--events",
+     "bench.Note",
+     "{file}"
+    ]
+   ]
+  },
+  "H08": {
+   "steps": [
+    [
+     "{jfr}",
+     "print",
+     "--events",
+     "bench.Mail",
+     "{file}"
+    ]
+   ],
+   "note": "no aggregation: the raw events, thread names included"
+  },
+  "H09": {
+   "steps": [
+    [
+     "{jfr}",
+     "print",
+     "--events",
+     "bench.Mail",
+     "{file}"
+    ]
+   ]
+  },
+  "H10": {
+   "steps": [
+    [
+     "{jfr}",
+     "print",
+     "--events",
+     "bench.Mail",
+     "--stack-depth",
+     "1",
+     "{file}"
+    ]
+   ]
+  }
+ },
+ "jfr-shell": {
+  "R01": {
+   "unsupported": "no rule engine: show, metadata, chunks, compare, script, ps, tail"
+  },
+  "R02": {
+   "unsupported": "no rule engine"
+  },
+  "R03": {
+   "unsupported": "no rule engine"
+  },
+  "E01": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | count()"
+    ]
+   ]
+  },
+  "E02": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | count()"
+    ]
+   ]
+  },
+  "E03": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | count()"
+    ]
+   ],
+   "note": "reads the unfinished chunk without a word about it"
+  },
+  "E04": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | count()"
+    ]
+   ],
+   "note": "a directory is not accepted"
+  },
+  "Q01": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "metadata",
+     "{file}",
+     "--events-only"
+    ]
+   ]
+  },
+  "G01": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.JavaExceptionThrow | groupBy(thrownClass/name, agg=count) | top(10)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G02": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.JavaExceptionThrow | select(truncate(startTime, \"minute\") as b) | groupBy(b, agg=count)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows",
+   "note": "minute buckets: no 10-minute unit"
+  },
+  "G03": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | stackprofile(minPct=1.0)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows",
+   "note": "a call tree with time buckets, not a top-N of 6-frame stacks"
+  },
+  "G03b": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | stackprofile(minPct=1.0)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G04": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | stackprofile(minPct=1.0)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G05": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ObjectAllocationSample | stackprofile(minPct=1.0)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows",
+   "note": "not weighted by the allocation weight field"
+  },
+  "G06": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ThreadPark | groupBy(eventThread/javaName, agg=count) | top(5)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G07": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.JavaExceptionThrow | groupBy(thrownClass/name, agg=count) | top(15)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G08": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.GarbageCollection | groupBy(cause, agg=count) | top(10)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G09": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.JavaMonitorEnter | groupBy(monitorClass/name, agg=sum, value=duration) | top(5)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G10": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/org.krost.unidrive.StateDatabaseHold | groupBy(method, agg=sum, value=heldNanos) | top(5)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "G11": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | groupBy(stackTrace/frames/method/type/package/name, agg=count) | top(15)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows",
+   "note": "one count per frame, not inclusive per event"
+  },
+  "G12": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.SocketRead | groupBy(host, agg=sum, value=duration) | top(5)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "P01": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.InitialEnvironmentVariable | head(5)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "P02": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.SystemProcess | head(5)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "P03": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ThreadPark | groupBy(eventThread/javaName, agg=count) | top(40)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "H01": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.SocketRead[duration>100ms] | count()",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "H02": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.SocketRead | select(truncate(startTime, \"hour\") as b, duration) | groupBy(b, agg=max, value=duration)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows",
+   "note": "max per hour: groupBy has no percentile; p99 needs one quantiles() call per time window"
+  },
+  "H03": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/org.krost.unidrive.StateDatabaseHold[reader=false and heldNanos>50ms] | groupBy(method, agg=count)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "H04": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.SocketRead[duration>1s] | decorateByKey(org.krost.unidrive.StateDatabaseHold, key=eventThread/javaThreadId, decoratorKey=eventThread/javaThreadId, fields=heldNanos) | filter($decorator.heldNanos>200ms) | count()",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows",
+   "note": "decorateByKey takes the first matching decorator per event, so it cannot say 'any hold over 200 ms'"
+  },
+  "H05": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/jdk.ExecutionSample | count()"
+    ]
+   ],
+   "note": "a directory is not accepted"
+  },
+  "H06": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "metadata",
+     "{file}",
+     "--events-only"
+    ]
+   ]
+  },
+  "H07": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/bench.Note | head(10)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "H08": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/bench.Mail | groupBy(eventThread/javaName, agg=count)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "H09": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/bench.Mail | groupBy(path, agg=count)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  },
+  "H10": {
+   "steps": [
+    [
+     "{java}",
+     "-jar",
+     "{jar}",
+     "--offline",
+     "show",
+     "{file}",
+     "events/bench.Mail | head(60)",
+     "--format",
+     "json"
+    ]
+   ],
+   "format": "json-rows"
+  }
+ }
+}

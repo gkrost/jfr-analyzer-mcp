@@ -1,0 +1,215 @@
+{
+ "label": "jdk-holdout",
+ "tool": "jdk-jfr",
+ "started": "2026-11-29T15:54:14",
+ "scenarios": [
+  {
+   "id": "H01",
+   "title": "Tail latency: count of socket reads above a threshold",
+   "role": "mo-final",
+   "status": "unsupported",
+   "reason": "no threshold or count-above",
+   "checks": [
+    {
+     "name": "states 8714 reads above 100 ms",
+     "ok": false,
+     "detail": "no way to answer"
+    }
+   ]
+  },
+  {
+   "id": "H02",
+   "title": "Tail latency over time: a percentile per time bucket",
+   "role": "mo-final",
+   "status": "unsupported",
+   "reason": "no percentile per time bucket",
+   "checks": [
+    {
+     "name": "p99 of the 10:00 bucket (149.5 ms)",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "p99 of the 11:00 bucket (818.2 ms)",
+     "ok": false,
+     "detail": "no way to answer"
+    }
+   ]
+  },
+  {
+   "id": "H03",
+   "title": "Filter on a custom event by a boolean field and a numeric threshold",
+   "role": "mo-final",
+   "status": "unsupported",
+   "reason": "no filter on a field",
+   "checks": [
+    {
+     "name": "batch: 6",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "setSyncState: 4",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "reader-only methods are filtered out (fileTotals absent)",
+     "ok": false,
+     "detail": "no way to answer"
+    }
+   ]
+  },
+  {
+   "id": "H04",
+   "title": "Join across event types on the thread",
+   "role": "mo-final",
+   "status": "unsupported",
+   "reason": "no join",
+   "checks": [
+    {
+     "name": "DefaultDispatcher-worker-15: 4",
+     "ok": false,
+     "detail": "no way to answer"
+    },
+    {
+     "name": "total 5, not 701",
+     "ok": false,
+     "detail": "no way to answer"
+    }
+   ]
+  },
+  {
+   "id": "H05",
+   "title": "An unfinished last chunk is named in the answer (issue #13)",
+   "role": "repo-dir",
+   "status": "ran",
+   "seconds": 2.04,
+   "chars": 0,
+   "lines": 0,
+   "is_error": true,
+   "exit_code": 1,
+   "note": "",
+   "checks": [
+    {
+     "name": "the unfinished chunk is skipped or flagged",
+     "ok": false,
+     "detail": "tool error: jfr summary: could not read recording at <tmp>\\assembled.jfr. Recording file is stuck in locked stream state."
+    }
+   ]
+  },
+  {
+   "id": "H06",
+   "title": "Windows path: forward slashes and a lower-case drive letter",
+   "role": "mo-final",
+   "pathVariant": "forward-lower-drive",
+   "status": "ran",
+   "seconds": 0.43,
+   "chars": 12615,
+   "lines": 209,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "event types listed",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "no path or user name in the output",
+     "ok": true,
+     "detail": "0 of 1 private terms present"
+    }
+   ]
+  },
+  {
+   "id": "H07",
+   "title": "CRLF inside a field: no carriage returns out, nothing leaked",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.21,
+   "chars": 347,
+   "lines": 16,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "no carriage return in the output",
+     "ok": false,
+     "detail": "present"
+    },
+    {
+     "name": "second event still listed (the record did not swallow it)",
+     "ok": true,
+     "detail": "found"
+    },
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 2 of 7 values, 2 occurrences: raw-email, secret-api-key"
+    }
+   ]
+  },
+  {
+   "id": "H08",
+   "title": "Leak trap: thread names",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.23,
+   "chars": 19991,
+   "lines": 372,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "no aggregation: the raw events, thread names included",
+   "checks": [
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 7 of 7 values, 78 occurrences: at-spelling, percent-encoded-at, raw-email, secret-api-key, secret-bearer-token, secret-in-file-name, slug-unlisted-tld"
+    }
+   ]
+  },
+  {
+   "id": "H09",
+   "title": "Leak trap: values in table cells",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.24,
+   "chars": 19991,
+   "lines": 372,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 7 of 7 values, 78 occurrences: at-spelling, percent-encoded-at, raw-email, secret-api-key, secret-bearer-token, secret-in-file-name, slug-unlisted-tld"
+    }
+   ]
+  },
+  {
+   "id": "H10",
+   "title": "Leak trap: an address cut by the line cap",
+   "role": "fx-leak",
+   "status": "ran",
+   "seconds": 0.25,
+   "chars": 19991,
+   "lines": 372,
+   "is_error": false,
+   "exit_code": 0,
+   "note": "",
+   "checks": [
+    {
+     "name": "zero planted values leaked",
+     "ok": false,
+     "detail": "leaked 7 of 7 values, 78 occurrences: at-spelling, percent-encoded-at, raw-email, secret-api-key, secret-bearer-token, secret-in-file-name, slug-unlisted-tld"
+    }
+   ]
+  }
+ ],
+ "passed": 3,
+ "total_checks": 17
+}
