@@ -103,12 +103,21 @@ It **throws** `IOException: Recording file is stuck in locked stream state` afte
 - It cannot rewrite part of a value (an address slug inside a path): the only action is the whole field. The Java API takes a guard `(guardValue, fieldValue) -> boolean`; my regex guard on the same field scrubbed the harmless path as well, and I did not find out why.
 - So it can express "mask this field of this event type" and not "mask the address slugs in paths and thread names", which the fork's `Redactor` does.
 
-**Open: the parsers disagree on thread names in the real multi-chunk recording**
-- On the 10-chunk, 105 MB recording, per-thread-name counts of `jdk.SocketRead` from **JMC (the fork) and from JAFAR agree to the last event**, and both differ from the **JDK's own consumer** (`jdk.jfr.consumer`, also `jfr print`): for example worker-6 has 71,440 reads in JMC and JAFAR and 156 in the JDK parser. All three agree on thread **ids**. The JDK parser reports one name per thread id (238 ids), also in the threads' own start events (the same parser, so not an independent check); JAFAR reports 33 thread ids under more than one name (I did not count this for JMC).
-- On a synthetic 9-chunk recording where every event carries its emitter's name, **all three are exactly right** (1,600 events per name; `bench/fixtures/MakeThreadFixture.java`).
-- **Which parser is right on the real recording is not settled.** It touches the fork too (it uses JMC). Filed as [#24](https://github.com/gkrost/jfr-analyzer-mcp/issues/24). Do not read it as a JAFAR defect.
+**The parsers disagree on thread names in the real multi-chunk recording: settled by a spike (the JDK consumer is the one that is wrong)**
+- On the 10-chunk, 105 MB recording, per-thread-name counts of `jdk.SocketRead` from **JMC (the fork) and from JAFAR agree to the last event**, and both differ from the **JDK's own consumer** (`jdk.jfr.consumer`, also `jfr print`): worker-6 has 71,440 reads in JMC and JAFAR and 156 in the JDK parser. All three agree on thread **ids**. The JDK parser reports exactly one name per thread id (238 ids); JAFAR reports 33 ids under more than one name.
+- **Why:** kotlinx.coroutines renames its pool threads. `CoroutineScheduler.Worker.indexInArray` is a property whose setter assigns `name = "<scheduler>-worker-<index>"` (or `TERMINATED`), checked in the library source. A thread therefore has several names over a recording, and each chunk's constant pool records the name it had when the chunk was written.
+- **Three synthetic recordings, each carrying the emitter's name and id in the event itself** (`bench/fixtures/MakeThreadFixture.java`, `MakeChurnFixture.java`, `MakeRenameFixture.java`; `bench/alternatives/ChurnTruth.java`):
 
-## Recommendation: **C**, with one spike first
+| recording | chunks | events | JDK consumer | JMC (fork) | JAFAR |
+|---|---:|---:|---|---|---|
+| 4 pool names reused by different threads, `dump` between phases | 9 | 6,400 | exact | exact | exact |
+| pool threads dying and names reused, live JFR repository, 1 MB chunks, 49 threads | 54 | 3.69 M | exact | exact | exact |
+| **4 long-lived threads that rename themselves each phase**, `dump` between phases | 7 | 7,200 | **0 % right: every event gets the creation name** | 5 of 6 phases right | 5 of 6 phases right |
+
+- So the JDK consumer shows the first name it saw for a thread id and **hides renames**; JMC and JAFAR follow each chunk's constant pool, which is what the file says. In the rename test both are wrong in the last phase (16.7 % of events, the creation name again); I did not find out why, and it is the same in both.
+- **Consequences:** a core on `jdk.jfr.consumer` would be wrong for renamed threads, so the JDK parser is not a reason to prefer C over B, and keeping JMC (the fork's parser) is fine. The name of a thread is a per-chunk label; the **thread id** is the exact key, and the fork's by-thread output could print it. Issue #24 is updated.
+
+## Recommendation: **C**
 
 **The numbers behind it**
 1. **What B would buy is small and builds on a parser nobody has verified.** JAFAR closes H01 and H03 (4 of the fork's 13 missing holdout checks) and gives correct units. Those are query features (filter, threshold, quantiles) that the fork can build itself: they are #20 and #19, and JAFAR's query language is a ready-made spec for their syntax.
@@ -116,8 +125,8 @@ It **throws** `IOException: Recording file is stuck in locked stream state` afte
 3. **B costs operationally.** A source build that needed five attempts on toolchains, a Maven plugin fetched at run time (and a shell/backend version skew), a Maven Central that lags the tag by a release, a Java 25–26 runtime, and a 10 MB shell that fetches its backend at run time (the fat jar published on Maven Central is 40 MB), against a fork that already runs on the JVM it ships with.
 4. **The parser question is the real risk and it favours owning the core.** If the JDK consumer is the right one on real recordings, both JMC (the fork) and JAFAR are wrong in the same way, and only a core on `jdk.jfr.consumer` fixes it, at zero dependency cost.
 
-**Spike before step 1 (a day):** decide the parser with an oracle that does not depend on any of the three parsers (for example a recording of a JVM that emits its own thread name into a field while Windows recycles thread ids, with chunks rotated by a live repository, not by `dump`). If the JDK consumer is right, build C on it; if JMC is right, C stays on JMC and the issue is the JDK's.
+**The parser spike is done (see above):** the JDK consumer is the wrong one on renamed threads, JMC is as good as JAFAR's parser, so C keeps JMC; the open parser question is no longer a risk for C. What is left is the unexplained last-phase error that JMC and JAFAR share.
 
-**What would flip it to B:** the owner accepts a Java 25+ runtime and a run-time plugin download, JAFAR publishes 0.30.x to Maven Central, and the parser question turns out to be the JDK's fault.
+**What would flip it to B:** the owner accepts a Java 25+ runtime and a run-time plugin download and JAFAR publishes 0.30.x to Maven Central.
 
-Not verified: how the JAFAR `jdk` backend behaves (its jar built from the tag gave the same names as the default; I did not confirm the override took effect), the cause of the Scrubber guard result, and any recording other than these.
+Not verified: why JMC and JAFAR are wrong in the last phase of the rename recording, how the JAFAR `jdk` backend behaves (its jar built from the tag gave the same names as the default; I did not confirm the override took effect), the cause of the Scrubber guard result, and any recording other than these.
