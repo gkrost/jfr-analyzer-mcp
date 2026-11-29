@@ -40,17 +40,19 @@ public class JfrQueryTool {
             @ToolArg(name = "from", description = "Inclusive start: epoch millis, an ISO-8601 instant, or an offset such as +30m from the recording start. A leading minus counts back from the end. Omit when using fromMillis.", required = false)
             String from,
             @ToolArg(name = "to", description = "Inclusive end: epoch millis, an ISO-8601 instant, or an offset such as +30m. A leading minus counts back from the end. Omit when using toMillis.", required = false)
-            String to) {
+            String to,
+            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread", required = false)
+            String where) {
         String text = invoke(() -> queryService.events(jfrFilePath, type, fromMillis, toMillis, limit, depth,
-                includeSensitive, from, to));
+                includeSensitive, from, to, where));
         return capLines(text, MAX_EVENT_LINE);
     }
 
-    @Tool(description = "Group events by stack, thread, or field. Stack grouping defaults to application frames; frames=all keeps JDK and library frames, and includePrefixes or excludePrefixes adjust that. Optional numeric weight adds sum, max, and nearest-rank p50/p90/p99. A sensitive field group key is withheld unless includeSensitive is true")
+    @Tool(description = "Group events by stack, thread, or field, or count them all (groupBy=all). Time-span fields (duration, ...) are in milliseconds in every tool. Stack grouping defaults to application frames; frames=all keeps JDK and library frames, and includePrefixes or excludePrefixes adjust that. Optional numeric weight adds sum, max, and nearest-rank p50/p90/p99. A sensitive field group key is withheld unless includeSensitive is true")
     public String aggregate(
             @ToolArg(description = "Absolute or working-directory-relative path of the JFR file") String jfrFilePath,
             @ToolArg(description = "JFR event type id, for example jdk.ExecutionSample") String type,
-            @ToolArg(description = "Grouping: stack, thread, field, or package (inclusive: one count per package an event's stack passes through; depth = package segments, default 3)") String groupBy,
+            @ToolArg(description = "Grouping: stack, thread, field, package, or all (one group: the total count and weight statistics). package is inclusive: one count per package an event's stack passes through; depth = package segments, default 3)") String groupBy,
             @ToolArg(description = "Field name to group by. Required when groupBy is field, rejected otherwise", required = false) String field,
             @ToolArg(description = "Optional numeric field to summarize with sum, max, p50, p90, and p99", required = false) String weightField,
             @ToolArg(description = "Application frames kept for stack grouping (default 8, max 64)", required = false) Integer depth,
@@ -68,18 +70,20 @@ public class JfrQueryTool {
             @ToolArg(name = "includePrefixes", description = "Comma-separated type prefixes always kept when grouping stacks, for example sun.security", required = false)
             String includePrefixes,
             @ToolArg(name = "excludePrefixes", description = "Comma-separated type prefixes dropped when grouping stacks, for example org.krost", required = false)
-            String excludePrefixes) {
+            String excludePrefixes,
+            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread", required = false)
+            String where) {
         return invoke(() -> queryService.aggregate(
                 jfrFilePath, type, groupBy, field, weightField, depth, top, fromMillis, toMillis, includeSensitive,
-                from, to, frames, includePrefixes, excludePrefixes));
+                from, to, frames, includePrefixes, excludePrefixes, where));
     }
 
-    @Tool(description = "Bucket events by start time. Optional numeric field adds a per-bucket sum. Empty buckets are omitted. A sensitive field is rejected unless includeSensitive is true")
+    @Tool(description = "Bucket events by start time. Optional numeric field adds, per bucket, sum, max, p50, p90 and p99 (time spans in milliseconds). Empty buckets are omitted. A sensitive field is rejected unless includeSensitive is true")
     public String timeseries(
             @ToolArg(description = "Absolute or working-directory-relative path of the JFR file") String jfrFilePath,
             @ToolArg(description = "JFR event type id, for example jdk.ExecutionSample") String type,
             @ToolArg(description = "Bucket width in seconds (default 60, max 86400)", required = false) Integer bucketSeconds,
-            @ToolArg(description = "Optional numeric field to sum in each bucket", required = false) String field,
+            @ToolArg(description = "Optional numeric field: each bucket gets its sum, max, p50, p90 and p99", required = false) String field,
             @ToolArg(description = "Inclusive start time in epoch milliseconds; omit for no lower bound", required = false) Long fromMillis,
             @ToolArg(description = "Inclusive end time in epoch milliseconds; omit for no upper bound", required = false) Long toMillis,
             @ToolArg(name = "includeSensitive", description = "Include environment values, system property values, process command lines, and JVM arguments. Default false withholds them.", required = false, defaultValue = "false")
@@ -87,9 +91,11 @@ public class JfrQueryTool {
             @ToolArg(name = "from", description = "Inclusive start: epoch millis, an ISO-8601 instant, or an offset such as +30m. A leading minus counts back from the end.", required = false)
             String from,
             @ToolArg(name = "to", description = "Inclusive end: epoch millis, an ISO-8601 instant, or an offset such as +30m. A leading minus counts back from the end.", required = false)
-            String to) {
+            String to,
+            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread", required = false)
+            String where) {
         return invoke(() -> queryService.timeseries(jfrFilePath, type, bucketSeconds, field, fromMillis, toMillis,
-                includeSensitive, from, to));
+                includeSensitive, from, to, where));
     }
 
     private static String invoke(Supplier<String> action) {

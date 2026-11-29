@@ -26,7 +26,7 @@
    "title": "Tail latency: count of socket reads above a threshold",
    "tool": "aggregate",
    "role": "mo-final",
-   "args": {"type": "jdk.SocketRead", "groupBy": "field", "field": "host", "weightField": "duration", "top": 10},
+   "args": {"type": "jdk.SocketRead", "groupBy": "all", "where": "duration>100ms"},
    "checks": [
     {"name": "states 8714 reads above 100 ms", "kind": "contains", "pattern": "(?<![\\d,.])8[, ]?714(?![\\d,.])"}
    ]
@@ -53,7 +53,7 @@
    "title": "Filter on a custom event by a boolean field and a numeric threshold",
    "tool": "aggregate",
    "role": "mo-final",
-   "args": {"type": "org.krost.unidrive.StateDatabaseHold", "groupBy": "field", "field": "method", "weightField": "heldNanos", "top": 20},
+   "args": {"type": "org.krost.unidrive.StateDatabaseHold", "groupBy": "field", "field": "method", "where": "reader=false and heldNanos>50ms", "top": 20},
    "checks": [
     {"name": "batch: 6", "kind": "contains", "pattern": "(?:(?<![\\d.])6(?![\\d.])[^\\n]*\\bbatch\\b|\\bbatch\\b[^\\n]*(?<![\\d.])6(?![\\d.]))"},
     {"name": "setSyncState: 4", "kind": "contains", "pattern": "(?:(?<![\\d.])4(?![\\d.])[^\\n]*\\bsetSyncState\\b|\\bsetSyncState\\b[^\\n]*(?<![\\d.])4(?![\\d.]))"},

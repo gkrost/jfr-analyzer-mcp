@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
 import jakarta.inject.Inject;
@@ -117,15 +118,20 @@ public class JfrQueryService {
 
     public String events(String jfrFilePath, String type, Long fromMillis, Long toMillis, Integer limit, Integer depth,
             Boolean includeSensitive, String from, String to) {
+        return events(jfrFilePath, type, fromMillis, toMillis, limit, depth, includeSensitive, from, to, null);
+    }
+
+    public String events(String jfrFilePath, String type, Long fromMillis, Long toMillis, Integer limit, Integer depth,
+            Boolean includeSensitive, String from, String to, String where) {
         RecordingSource.Loaded loaded = open(jfrFilePath);
         TimeBound.Window window = resolveWindow(loaded.items(), fromMillis, toMillis, from, to);
         RecordingIdentity identity = RecordingIdentity.from(loaded.items());
         return finish(loaded, eventsIn(loaded.items(), type, window.fromMillis(), window.toMillis(), limit, depth,
-                includeSensitive, line -> Redactor.redact(line, identity)));
+                includeSensitive, line -> Redactor.redact(line, identity), Where.parse(where)));
     }
 
     private String eventsIn(IItemCollection recording, String type, Long fromMillis, Long toMillis, Integer limit,
-            Integer depth, Boolean includeSensitive, UnaryOperator<String> redactor) {
+            Integer depth, Boolean includeSensitive, UnaryOperator<String> redactor, Where where) {
         int resolvedLimit = bound(limit, DEFAULT_LIMIT, MAX_LIMIT, "limit");
         int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
         validateWindow(fromMillis, toMillis);
@@ -139,13 +145,14 @@ public class JfrQueryService {
             IType<IItem> itemType = iterable.getType();
             List<FieldReader> itemFields = readers(itemType);
             String typeId = itemType == null || itemType.getIdentifier() == null ? type : itemType.getIdentifier();
+            Predicate<IItem> filter = filterFor(where, itemFields, typeId, includeSensitive);
             IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
             for (IItem item : iterable) {
                 if (emitted >= resolvedLimit) {
                     break;
                 }
                 Long epoch = startEpoch(startAccessor, item);
-                if (!withinWindow(epoch, fromMillis, toMillis)) {
+                if (!withinWindow(epoch, fromMillis, toMillis) || !filter.test(item)) {
                     continue;
                 }
                 long stamp = epoch == null ? 0L : epoch.longValue();
@@ -171,10 +178,17 @@ public class JfrQueryService {
     public String aggregate(String jfrFilePath, String type, String groupBy, String field, String weightField,
             Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive, String from,
             String to, String frames, String includePrefixes, String excludePrefixes) {
+        return aggregate(jfrFilePath, type, groupBy, field, weightField, depth, top, fromMillis, toMillis, includeSensitive,
+                from, to, frames, includePrefixes, excludePrefixes, null);
+    }
+
+    public String aggregate(String jfrFilePath, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive, String from,
+            String to, String frames, String includePrefixes, String excludePrefixes, String where) {
         RecordingSource.Loaded loaded = open(jfrFilePath);
         TimeBound.Window window = resolveWindow(loaded.items(), fromMillis, toMillis, from, to);
         return finish(loaded, aggregateItems(loaded.items(), type, groupBy, field, weightField, depth, top,
-                window.fromMillis(), window.toMillis(), includeSensitive, frames, includePrefixes, excludePrefixes));
+                window.fromMillis(), window.toMillis(), includeSensitive, frames, includePrefixes, excludePrefixes, where));
     }
 
     public String aggregateItems(IItemCollection recording, String type, String groupBy, String field, String weightField,
@@ -191,6 +205,14 @@ public class JfrQueryService {
     public String aggregateItems(IItemCollection recording, String type, String groupBy, String field, String weightField,
             Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive, String frames,
             String includePrefixes, String excludePrefixes) {
+        return aggregateItems(recording, type, groupBy, field, weightField, depth, top, fromMillis, toMillis, includeSensitive,
+                frames, includePrefixes, excludePrefixes, null);
+    }
+
+    public String aggregateItems(IItemCollection recording, String type, String groupBy, String field, String weightField,
+            Integer depth, Integer top, Long fromMillis, Long toMillis, Boolean includeSensitive, String frames,
+            String includePrefixes, String excludePrefixes, String whereText) {
+        Where where = Where.parse(whereText);
         GroupMode mode = parseGroupBy(groupBy);
         FramePolicy framePolicy = FramePolicy.parse(frames, includePrefixes, excludePrefixes);
         String groupFieldName = validateGroupField(mode, field);
@@ -200,9 +222,11 @@ public class JfrQueryService {
         validateWindow(fromMillis, toMillis);
         IItemCollection items = ofType(recording, type);
         Map<String, Group> groups = new HashMap<>();
+        String weightUnit = null;
         for (IItemIterable iterable : items) {
             IType<IItem> itemType = iterable.getType();
             List<FieldReader> itemFields = readers(itemType);
+            Predicate<IItem> filter = filterFor(where, itemFields, type, includeSensitive);
             FieldReader groupField = null;
             if (mode == GroupMode.FIELD) {
                 groupField = findReader(itemFields, groupFieldName);
@@ -217,6 +241,9 @@ public class JfrQueryService {
                     throw new QueryException("Unknown field: " + weightName);
                 }
                 requireNumeric(weightReader);
+                if (isTimeSpan(weightReader.contentType)) {
+                    weightUnit = "ms";
+                }
             }
             IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
             IMemberAccessor<IMCStackTrace, IItem> stackAccessor = JfrAttributes.EVENT_STACKTRACE.getAccessor(itemType);
@@ -224,7 +251,7 @@ public class JfrQueryService {
             String typeId = itemType == null || itemType.getIdentifier() == null ? type : itemType.getIdentifier();
             for (IItem item : iterable) {
                 Long epoch = startEpoch(startAccessor, item);
-                if (!withinWindow(epoch, fromMillis, toMillis)) {
+                if (!withinWindow(epoch, fromMillis, toMillis) || !filter.test(item)) {
                     continue;
                 }
                 List<String> keys = mode == GroupMode.PACKAGE
@@ -241,7 +268,7 @@ public class JfrQueryService {
                 }
             }
         }
-        return formatGroups(groups, weightName != null, resolvedTop);
+        return formatGroups(groups, weightName != null, resolvedTop, weightUnit);
     }
 
     public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
@@ -256,10 +283,15 @@ public class JfrQueryService {
 
     public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
             Long toMillis, Boolean includeSensitive, String from, String to) {
+        return timeseries(jfrFilePath, type, bucketSeconds, field, fromMillis, toMillis, includeSensitive, from, to, null);
+    }
+
+    public String timeseries(String jfrFilePath, String type, Integer bucketSeconds, String field, Long fromMillis,
+            Long toMillis, Boolean includeSensitive, String from, String to, String where) {
         RecordingSource.Loaded loaded = open(jfrFilePath);
         TimeBound.Window window = resolveWindow(loaded.items(), fromMillis, toMillis, from, to);
         return finish(loaded, timeseriesIn(loaded.items(), type, bucketSeconds, field, window.fromMillis(),
-                window.toMillis(), includeSensitive));
+                window.toMillis(), includeSensitive, Where.parse(where)));
     }
 
     public long[] spanMillis(IItemCollection items) {
@@ -333,7 +365,7 @@ public class JfrQueryService {
     }
 
     private String timeseriesIn(IItemCollection recording, String type, Integer bucketSeconds, String field,
-            Long fromMillis, Long toMillis, Boolean includeSensitive) {
+            Long fromMillis, Long toMillis, Boolean includeSensitive, Where where) {
         int resolvedBucket = boundBucket(bucketSeconds);
         String fieldName = blankToNull(field);
         validateWindow(fromMillis, toMillis);
@@ -343,6 +375,7 @@ public class JfrQueryService {
         Map<Long, Bucket> buckets = new TreeMap<>();
         for (IItemIterable iterable : items) {
             IType<IItem> itemType = iterable.getType();
+            Predicate<IItem> filter = filterFor(where, readers(itemType), type, includeSensitive);
             FieldReader valueField = null;
             if (fieldName != null) {
                 valueField = findReader(readers(itemType), fieldName);
@@ -354,7 +387,7 @@ public class JfrQueryService {
             IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
             for (IItem item : iterable) {
                 Long epoch = startEpoch(startAccessor, item);
-                if (!withinWindow(epoch, fromMillis, toMillis)) {
+                if (!withinWindow(epoch, fromMillis, toMillis) || !filter.test(item)) {
                     continue;
                 }
                 long stamp = epoch == null ? 0L : epoch.longValue();
@@ -365,6 +398,7 @@ public class JfrQueryService {
                     Double value = weight(valueField, item);
                     if (value != null) {
                         bucket.sum += value.doubleValue();
+                        bucket.values.add(value);
                     }
                 }
             }
@@ -373,7 +407,14 @@ public class JfrQueryService {
         for (Map.Entry<Long, Bucket> entry : buckets.entrySet()) {
             builder.append(entry.getKey().longValue()).append('\t').append(entry.getValue().count);
             if (fieldName != null) {
+                // sum, then the same statistics as aggregate: max, p50, p90, p99 (time spans in ms)
+                List<Double> sorted = new ArrayList<>(entry.getValue().values);
+                sorted.sort(Comparator.naturalOrder());
                 builder.append('\t').append(formatNumber(entry.getValue().sum));
+                builder.append('\t').append(formatNumber(max(sorted)));
+                builder.append('\t').append(formatNumber(nearestRank(sorted, 50.0d)));
+                builder.append('\t').append(formatNumber(nearestRank(sorted, 90.0d)));
+                builder.append('\t').append(formatNumber(nearestRank(sorted, 99.0d)));
             }
             builder.append('\n');
         }
@@ -467,12 +508,14 @@ public class JfrQueryService {
         return renderValue(reader.read(item), depth);
     }
 
-    private static String formatGroups(Map<String, Group> groups, boolean weighted, int top) {
+    private static String formatGroups(Map<String, Group> groups, boolean weighted, int top, String unit) {
         List<Group> ranked = new ArrayList<>(groups.values());
         ranked.sort((left, right) -> compareGroups(left, right, weighted));
         StringBuilder builder = new StringBuilder();
         if (weighted) {
-            builder.append("count\tsum\tmax\tp50\tp90\tp99\tkey\n");
+            String u = unit == null ? "" : "[" + unit + "]";
+            builder.append("count\tsum").append(u).append("\tmax").append(u).append("\tp50").append(u).append("\tp90")
+                    .append(u).append("\tp99").append(u).append("\tkey\n");
         } else {
             builder.append("count\tkey\n");
         }
@@ -515,6 +558,7 @@ public class JfrQueryService {
             case THREAD -> threadKey(threadAccessor == null ? null : threadAccessor.getMember(item));
             case FIELD -> fieldKey(typeId, groupField, item, depth, includeSensitive);
             case PACKAGE -> throw new IllegalStateException("package grouping is inclusive; see packageKeys");
+            case ALL -> "all";
         };
     }
 
@@ -644,6 +688,9 @@ public class JfrQueryService {
             return toHex(bytes);
         }
         if (value instanceof IQuantity quantity) {
+            if (Where.Units.isTimeSpan(quantity)) {
+                return formatNumber(quantity.doubleValueIn(UnitLookup.MILLISECOND)) + "ms";
+            }
             return sanitize(quantity.toString());
         }
         if (value instanceof IMCStackTrace trace) {
@@ -744,7 +791,9 @@ public class JfrQueryService {
             return null;
         }
         if (raw instanceof IQuantity quantity) {
-            return Double.valueOf(quantity.doubleValue());
+            // a time span is always in milliseconds, whatever the recording stores (ticks, ns): see isTimeSpan
+            return Double.valueOf(Where.Units.isTimeSpan(quantity) ? quantity.doubleValueIn(UnitLookup.MILLISECOND)
+                    : quantity.doubleValue());
         }
         if (raw instanceof Number number) {
             return Double.valueOf(number.doubleValue());
@@ -786,8 +835,9 @@ public class JfrQueryService {
             case "thread" -> GroupMode.THREAD;
             case "field" -> GroupMode.FIELD;
             case "package" -> GroupMode.PACKAGE;
+            case "all" -> GroupMode.ALL;
             default -> throw new QueryException(
-                    "Unknown groupBy: " + groupBy + " (expected stack, thread, field, or package)");
+                    "Unknown groupBy: " + groupBy + " (expected stack, thread, field, package, or all)");
         };
     }
 
@@ -891,7 +941,34 @@ public class JfrQueryService {
         if (Double.compare(rounded, value) == 0 && rounded >= Long.MIN_VALUE && rounded <= Long.MAX_VALUE) {
             return Long.toString((long) rounded);
         }
-        return Double.toString(value);
+        // at most three decimals: a millisecond value from a tick count has no more precision than that
+        return new java.math.BigDecimal(value).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
+
+    private static boolean isTimeSpan(ContentType<?> contentType) {
+        return contentType != null && UnitLookup.TIMESPAN.getIdentifier().equals(contentType.getIdentifier());
+    }
+
+    /** The filter of a where clause for one event type; everything passes when there is none. */
+    private static Predicate<IItem> filterFor(Where where, List<FieldReader> fields, String typeId, Boolean includeSensitive) {
+        if (where == null) {
+            return item -> true;
+        }
+        return where.bind(name -> {
+            String wanted = name.equals("thread") && findReader(fields, "thread") == null ? "eventThread" : name;
+            FieldReader reader = findReader(fields, wanted);
+            if (reader == null) {
+                List<String> names = new ArrayList<>();
+                for (FieldReader candidate : fields) {
+                    names.add(candidate.name);
+                }
+                throw new QueryException("Unknown field in where: " + name + " (fields: " + String.join(", ", names) + ")");
+            }
+            if (SensitiveValues.withhold(typeId, reader.name, includeSensitive)) {
+                throw new QueryException("Field is sensitive; pass includeSensitive=true to filter on it: " + reader.name);
+            }
+            return new Where.Access(reader.name, reader::read);
+        }, value -> renderValue(value, 1));
     }
 
     private static Set<String> numericContentIds() {
@@ -929,6 +1006,7 @@ public class JfrQueryService {
     }
 
     private enum GroupMode {
+        ALL,
         STACK,
         THREAD,
         FIELD,
@@ -964,5 +1042,6 @@ public class JfrQueryService {
     private static final class Bucket {
         private long count;
         private double sum;
+        private final List<Double> values = new ArrayList<>();
     }
 }
