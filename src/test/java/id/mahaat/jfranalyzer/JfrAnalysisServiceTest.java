@@ -133,6 +133,27 @@ class JfrAnalysisServiceTest {
     }
 
     @Test
+    void theReportIsRedactedBeforeTheMaxCharsCut() throws Exception {
+        JfrAnalysisService service = new JfrAnalysisService();
+        IItemCollection items = service.loadRecording(RECORDING_A);
+        String report = service.report(items, List.of("contact ada.lovelace@example.com about the chunk"),
+                "WARNING", false, true, true, null, null, null, null, Integer.valueOf(60));
+        assertFalse(report.contains("ada.lovelace"), report);
+        assertFalse(report.contains("@"), report);
+        assertTrue(report.endsWith("\n... truncated"), report);
+    }
+
+    @Test
+    void theCapCutKeepsTheSuffixWithinTheBudget() {
+        String cut = JfrAnalysisService.truncate("x".repeat(1000), Integer.valueOf(100));
+        assertEquals(100, cut.length());
+        assertTrue(cut.endsWith("\n... truncated"), cut);
+        assertEquals("x".repeat(85), cut.substring(0, 85));
+        assertEquals("untouched", JfrAnalysisService.truncate("untouched", Integer.valueOf(100)));
+        assertEquals("no-cap", JfrAnalysisService.truncate("no-cap", null));
+    }
+
+    @Test
     void futureWindowDropsExecutionSamples() throws Exception {
         id.mahaat.jfranalyzer.query.JfrQueryService queries = new id.mahaat.jfranalyzer.query.JfrQueryService();
         String present = queries.events(RECORDING_A, "jdk.ExecutionSample", null, null, Integer.valueOf(2), Integer.valueOf(1));

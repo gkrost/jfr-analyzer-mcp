@@ -136,11 +136,17 @@ public class JfrAnalysisService {
         List<ReportRow> rows = select(evaluations, minimum, includeIgnoredResults, compactReport, windowed,
                 resolvedEvidence);
         List<String> safeWarnings = warnings == null ? List.of() : warnings;
-        String rendered = "json".equals(resolvedFormat)
+        boolean jsonFormat = "json".equals(resolvedFormat);
+        // redact first, then cut: a line cut inside an address or a home path is half-visible and no rule recognises it
+        String rendered = jsonFormat
                 ? ReportJson.render(safeWarnings, rows, maxChars)
-                : renderText(safeWarnings, rows, signalLines(evaluations, minimum), compactReport, maxChars);
+                : renderText(safeWarnings, rows, signalLines(evaluations, minimum), compactReport,
+                        redactReport ? null : maxChars);
         if (redactReport) {
             rendered = Redactor.redact(rendered, RecordingIdentity.from(windowed));
+            if (!jsonFormat) {
+                rendered = truncate(rendered, maxChars);
+            }
         }
         return rendered;
     }
@@ -384,12 +390,16 @@ public class JfrAnalysisService {
             blocks.addAll(signals);
         }
         String separator = compact ? "\n" : "\n\n";
-        String report = String.join(separator, blocks);
-        if (maxChars != null && report.length() > maxChars.intValue()) {
-            int budget = Math.max(0, maxChars.intValue() - "\n... truncated".length());
-            report = report.substring(0, Math.min(budget, report.length())) + "\n... truncated";
+        return truncate(String.join(separator, blocks), maxChars);
+    }
+
+    /** Cuts the report to maxChars with a marker; runs after redaction so a cut cannot split a real value. */
+    static String truncate(String report, Integer maxChars) {
+        if (maxChars == null || report.length() <= maxChars.intValue()) {
+            return report;
         }
-        return report;
+        int budget = Math.max(0, maxChars.intValue() - "\n... truncated".length());
+        return report.substring(0, Math.min(budget, report.length())) + "\n... truncated";
     }
 
     private static Throwable unwrap(Throwable failure) {
