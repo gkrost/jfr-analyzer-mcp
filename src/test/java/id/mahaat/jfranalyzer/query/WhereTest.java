@@ -20,7 +20,7 @@ class WhereTest {
     private static Predicate<IItem> compile(String where, Map<String, Object> fields) {
         Function<String, Where.Access> resolve = name -> fields.containsKey(name)
                 ? new Where.Access(name, item -> fields.get(name)) : null;
-        return Where.parse(where).bind(resolve, String::valueOf);
+        return Where.parse(where).bind(resolve, String::valueOf, null);
     }
 
     private static boolean test(String where, Map<String, Object> fields) {
@@ -112,5 +112,48 @@ class WhereTest {
         assertTrue(message.contains("position"), message);
         assertEquals("Unknown field in where: nofield",
                 assertThrows(JfrQueryService.QueryException.class, () -> compile("nofield=1", event)).getMessage());
+    }
+
+    /** Joins on stub data: events of type "lock" carry thread ids 1 and 3 when they match duration>200ms. */
+    private static final Where.Joins LOCKS = new Where.Joins() {
+        @Override
+        public java.util.Set<String> keys(Object token, String type, Where condition, String field) {
+            assertEquals("lock", type);
+            assertEquals("thread", field);
+            // the condition is only checked for its presence here; the service evaluates it (see QueryFilterTest)
+            return condition == null ? java.util.Set.of("t1", "t2", "t3") : java.util.Set.of("t1", "t3");
+        }
+
+        @Override
+        public String key(Object value) {
+            return String.valueOf(value);
+        }
+    };
+
+    private static boolean joined(String where, Object thread) {
+        Function<String, Where.Access> resolve = name -> name.equals("thread") ? new Where.Access(name, item -> thread) : null;
+        return Where.parse(where).bind(resolve, String::valueOf, LOCKS).test(null);
+    }
+
+    @Test
+    void inEventsKeepsTheValuesTheOtherTypeHas() {
+        assertTrue(joined("thread in events(lock)", "t2"));
+        assertFalse(joined("thread in events(lock)", "t9"));
+        assertTrue(joined("thread in events(lock, held>200ms)", "t3"));
+        assertFalse(joined("thread in events(lock, held>200ms)", "t2"), "the condition narrows the other side");
+        assertTrue(joined("not thread in events(lock, held>200ms)", "t2"));
+        assertTrue(joined("thread in events(lock, held>200ms and held<1s) and thread in events(lock)", "t1"));
+        assertFalse(joined("thread IN events( lock )", null));
+    }
+
+    @Test
+    void inEventsMistakesAreQueryErrors() {
+        for (String bad : new String[] {"thread in lock", "thread in events", "thread in events(", "thread in events()",
+                "thread in events(lock", "thread in events(lock, )", "thread in events(lock, held>1ms"}) {
+            assertThrows(JfrQueryService.QueryException.class, () -> joined(bad, "t1"), bad);
+        }
+        Function<String, Where.Access> resolve = name -> new Where.Access(name, item -> "x");
+        assertThrows(JfrQueryService.QueryException.class,
+                () -> Where.parse("thread in events(lock)").bind(resolve, String::valueOf, null), "no joins available");
     }
 }

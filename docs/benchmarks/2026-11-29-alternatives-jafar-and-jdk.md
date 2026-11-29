@@ -82,7 +82,7 @@ The fork's core score is its own suite and so says little; the comparison that m
 - **Filters with units work.** `events/jdk.SocketRead[duration>100ms] | count()` returned 8,714 in 3.0 s on the 105 MB recording: exactly the ground truth. `[reader=false and heldNanos>50ms] | groupBy(method)` returned batch 6, setSyncState 4: exact. These are the fork's #20 and the holdout's H01 and H03.
 - **Durations are in nanoseconds.** `jdk.SocketRead` max 3.05695304E10 = 30.57 s, matching `jfr print`. The fork prints raw ticks (#19).
 - **Percentiles per window work, per bucket not in one call.** `quantiles(0.99, path=duration)` over one hour gave 8.18193E8 ns = 818.2 ms: exact. `groupBy` has count, sum, avg, min and max, no percentile, so H02 needs one call per bucket.
-- **The join is weaker than it looks.** `decorateByKey` takes the first matching decorator per event; it cannot say "any hold over 200 ms" (H04 returned 0, truth 5).
+- **The join is weaker than it looks.** `decorateByKey` takes the first matching decorator per event; it cannot say "any hold over 200 ms" (H04 returned 0; the truth is 2 by thread id, see the erratum at the end).
 - **It reads an unfinished chunk without a word** (E03 returns 360 samples, no warning), refuses a repository directory ("No session open"), and has **no rule engine** (commands: show, metadata, chunks, compare, script, ps, tail).
 - **No redaction at all:** environment values, command lines and thread names come out as recorded (one variable was already `[REDACTED]` in the recording itself).
 - **Speed:** 0.4–3.9 s per call, a JVM start included.
@@ -130,3 +130,5 @@ It **throws** `IOException: Recording file is stuck in locked stream state` afte
 **What would flip it to B:** the owner accepts a Java 25+ runtime and a run-time plugin download and JAFAR publishes 0.30.x to Maven Central.
 
 Not verified: why JMC and JAFAR are wrong in the last phase of the rename recording, how the JAFAR `jdk` backend behaves (its jar built from the tag gave the same names as the default; I did not confirm the override took effect), the cause of the Scrubber guard result, and any recording other than these.
+
+**Erratum (added with the join, PR #28):** the ground truth of H04 was wrong. It was computed by thread *name* (5 slow reads, of 701 in all). A name is a per-chunk label that a pool reuses (#24); by thread **id** the threads that held the monitor over 200 ms did **2** slow reads, both on thread 318. The scenario and `GroundTruth.java` are corrected; the pass/fail of H04 in this scorecard does not change.
