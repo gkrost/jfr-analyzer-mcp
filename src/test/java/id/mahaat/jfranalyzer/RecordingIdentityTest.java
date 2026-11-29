@@ -35,8 +35,8 @@ class RecordingIdentityTest {
     @Test
     void redactsRecordedHomeAndDelimitedNameButNotLongerIdentifier() {
         RecordingIdentity identity = RecordingIdentity.of("D:\\data\\alice", "alice");
-        String input = "home=D:\\data\\alice\\proj;slash=D:/data/alice/proj; token= alice ;keep=alice_kept;embed=xxaliceyy";
-        String expected = "home=${user.home}\\proj;slash=${user.home}/proj; token= ${user} ;keep=alice_kept;embed=xxaliceyy";
+        String input = "home=D:\\data\\alice\\proj;slash=D:/data/alice/proj; tag= alice ;keep=alice_kept;embed=xxaliceyy";
+        String expected = "home=${user.home}\\proj;slash=${user.home}/proj; tag= ${user} ;keep=alice_kept;embed=xxaliceyy";
         String redacted = Redactor.redact(input, identity);
         assertEquals(Redactor.redact(expected), redacted);
         assertTrue(redacted.contains("alice_kept"));

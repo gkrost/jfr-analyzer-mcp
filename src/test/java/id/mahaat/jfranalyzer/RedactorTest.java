@@ -21,14 +21,14 @@ class RedactorTest {
         String input = "L=" + backward + ";R=" + forward
                 + ";seg=/" + user + "/;win=\\" + user + "\\"
                 + ";mail=Ada.Lovelace@Example.com"
-                + ";token=xx" + user + "yy"
+                + ";ident=xx" + user + "yy"
                 + ";word=" + user + "Extra";
         String redacted = Redactor.redact(input);
 
         assertEquals("L=${user.home};R=${user.home}"
                 + ";seg=/${user}/;win=\\${user}\\"
                 + ";mail=${email}"
-                + ";token=xx" + user + "yy"
+                + ";ident=xx" + user + "yy"
                 + ";word=" + user + "Extra", redacted);
         assertFalse(redacted.contains(forward));
         assertFalse(redacted.contains(backward));
