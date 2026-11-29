@@ -22,7 +22,8 @@ import org.jboss.logging.Logger;
 
 /**
  * Opens one JFR file or a repository directory of {@code .jfr} chunks.
- * An unfinished last chunk is dropped and reported as a warning.
+ * An unfinished chunk (by its header) in a repository is dropped and reported as a warning; a single file that is
+ * one is read and flagged.
  */
 public final class RecordingSource {
 
@@ -51,11 +52,34 @@ public final class RecordingSource {
             if (chunks.isEmpty()) {
                 throw new RecordingProblem(filePath + " is a JFR repository directory and contains no .jfr chunks");
             }
-            return assemble(chunks, RecordingSource::loadChunks);
+            // JMC reads a chunk the JVM never closed without a word, so the header decides, not a load failure
+            List<Path> finished = new ArrayList<>(chunks.size());
+            List<String> warnings = new ArrayList<>();
+            for (Path chunk : chunks) {
+                if (ChunkHeader.isUnfinished(chunk)) {
+                    warnings.add("Skipped unfinished chunk " + chunk.getFileName() + ": the JVM was still writing it.");
+                } else {
+                    finished.add(chunk);
+                }
+            }
+            if (finished.isEmpty()) {
+                throw new RecordingProblem(filePath + " holds only unfinished chunks: " + String.join(" ", warnings));
+            }
+            Loaded loaded = assemble(finished, RecordingSource::loadChunks);
+            if (warnings.isEmpty()) {
+                return loaded;
+            }
+            List<String> all = new ArrayList<>(warnings);
+            all.addAll(loaded.warnings());
+            return new Loaded(loaded.items(), List.copyOf(all));
         }
         try {
             LOG.debugf("Reading JFR events from %s", path);
-            return new Loaded(JfrLoaderToolkit.loadEvents(path.toFile()), List.of());
+            List<String> warnings = ChunkHeader.isUnfinished(path)
+                    ? List.of("Unfinished chunk " + path.getFileName() + ": the JVM was still writing it, so events after its"
+                            + " last checkpoint are missing.")
+                    : List.of();
+            return new Loaded(JfrLoaderToolkit.loadEvents(path.toFile()), warnings);
         } catch (Exception exception) {
             throw toProblem(exception);
         }
