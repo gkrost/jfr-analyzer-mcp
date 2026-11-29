@@ -5,18 +5,21 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Replaces user homes, user names, and email addresses in report text.
+ * Replaces user homes, user names, email addresses (also spelled as slugs, %40 or _at_) and credentials in report text.
  * Homes are replaced before user names so a home path is not partially masked.
  * Recorded homes are replaced before generic user-directory patterns.
  */
 public final class Redactor {
 
-    private static final Pattern EMAIL = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+    // An address, spelled with @ or percent-encoded (%40), as it appears in paths, URLs and thread names.
+    private static final Pattern EMAIL = Pattern.compile(
+            "[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
 
     private static final Pattern WINDOWS_USERS_BACKSLASH = Pattern.compile(
             "[A-Za-z]:\\\\Users\\\\[^\\\\]+", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -36,12 +39,56 @@ public final class Redactor {
 
     private static final String EMAIL_TOKEN = "${email}";
 
+    // Top-level domains accepted as the last label of an address spelled as a name. Only a list, never "any word": a
+    // slug such as a-b-c-d must not be taken for an address because d could be a domain.
+    private static final String SLUG_TLDS = "com|net|org|edu|gov|mil|int|io|me|co|info|biz|de|at|ch|li|lu|fr|be|nl|uk|ie|it"
+            + "|es|pt|pl|cz|se|no|dk|fi|eu|us|ca|au|jp|xyz|ru|cn|br|mx|kr|tr|ua|il|za|nz|sg|hk|tw|tv|cc|club|email|asia|online";
+
     // An address spelled as a name: a@b.com becomes a-b-com (and often a-b-com-2) in profile, folder and thread names.
     // Matched only with a known top-level domain as the last label, so ordinary hyphenated words stay.
     private static final Pattern EMAIL_SLUG = Pattern.compile(
-            "(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9._%+]*-(?:[A-Za-z0-9]+-){1,3}"
-                    + "(?:com|net|org|edu|gov|mil|int|io|me|co|info|biz|de|at|ch|li|lu|fr|be|nl|uk|ie|it|es|pt|pl|cz|se|no|dk|fi|eu|us|ca|au|jp)"
+            "(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9._%+]*-(?:[A-Za-z0-9]+-){1,3}(?:" + SLUG_TLDS + ")"
                     + "(?:-[0-9]+)?(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE);
+
+    // An address spelled with _at_ instead of @: name_at_example.com
+    private static final Pattern EMAIL_AT_WORD = Pattern.compile(
+            "(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9.+-]*_at_[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.(?:" + SLUG_TLDS + ")"
+                    + "(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE);
+
+    private static final String SECRET_TOKEN = "${secret}";
+
+    private static final String SECRET_WORDS = "api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret|secret"
+            + "|(?:access|refresh|id|auth)?[_-]?token|authorization|auth|password|passwd|pwd";
+
+    // key=value, key: value, "key": "value" (the key is kept, the value masked). A value that is already a placeholder or
+    // the word Bearer is left for the other rules.
+    private static final Pattern SECRET_PAIR = Pattern.compile(
+            "((?i:(?<![A-Za-z])(?:" + SECRET_WORDS + "))|(?<=[a-z])(?:Password|Passwd|Token|Secret|ApiKey))"
+                    + "(\"?\\s*[=:]\\s*\"?)(?!\\$\\{)(?!Bearer\\b)[^\\s&;,\"')\\]}]+");
+
+    // Authorization: Bearer <token>
+    private static final Pattern SECRET_BEARER = Pattern.compile(
+            "(?i)\\bBearer\\s+(?!\\$\\{)[A-Za-z0-9._~+/=-]{8,}");
+
+    // token.<value with a digit> and the like, where the marker word is glued to the value by . - or _ (a name such as
+    // JsonToken.START_OBJECT has no digit and is kept).
+    private static final Pattern SECRET_GLUED = Pattern.compile(
+            "((?i:(?<![A-Za-z])(?:token|secret|password|passwd|api[_-]?key)))([._-])(?!\\$\\{)(?=[A-Za-z0-9_~+/=-]*[0-9])"
+                    + "[A-Za-z0-9_~+/=-]{8,}");
+
+    // user:password@host in a URL
+    private static final Pattern URL_USERINFO = Pattern.compile("(?<=://)[^/\\s@]+(?::[^/\\s@]*)?@");
+
+    // Credentials with a recognisable shape of their own.
+    private static final Pattern SECRET_SHAPES = Pattern.compile(
+            "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"
+                    + "|\\bgh[pousr]_[A-Za-z0-9]{36,}\\b"
+                    + "|\\bxox[baprs]-[A-Za-z0-9-]{10,}"
+                    + "|\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"
+                    + "|\\bsk-[A-Za-z0-9_-]{20,}");
+
+    private static final Pattern PRIVATE_KEY = Pattern.compile(
+            "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----");
 
     private static final String TERMS_PROPERTY = "jfr.mcp.redact.terms";
 
@@ -106,7 +153,13 @@ public final class Redactor {
             redacted = replaceHome(redacted, home);
         }
         redacted = replaceGenericHomes(redacted);
-        redacted = EMAIL.matcher(redacted).replaceAll(Matcher.quoteReplacement(EMAIL_TOKEN));
+        redacted = maskSecrets(redacted);
+        if (redacted.indexOf('@') >= 0 || redacted.contains("%40")) {
+            redacted = EMAIL.matcher(redacted).replaceAll(Matcher.quoteReplacement(EMAIL_TOKEN));
+        }
+        if (redacted.contains("_at_")) {
+            redacted = EMAIL_AT_WORD.matcher(redacted).replaceAll(Matcher.quoteReplacement(EMAIL_TOKEN));
+        }
         redacted = replaceSlugs(redacted, emails, EMAIL_TOKEN);
         redacted = EMAIL_SLUG.matcher(redacted).replaceAll(Matcher.quoteReplacement(EMAIL_TOKEN));
         names.sort(Comparator.comparingInt(String::length).reversed());
@@ -116,6 +169,41 @@ public final class Redactor {
         }
         redacted = replaceConfiguredTerms(redacted);
         return redacted;
+    }
+
+    /** Masks credentials: key=value pairs, bearer tokens, URL user info, private keys and well-known token shapes. */
+    static String maskSecrets(String text) {
+        // most texts hold none of the trigger words: one lower-cased copy and a few indexOf calls spare the regexes
+        String lower = text.toLowerCase(Locale.ROOT);
+        String masked = text;
+        if (lower.contains("private key")) {
+            masked = PRIVATE_KEY.matcher(masked).replaceAll(Matcher.quoteReplacement(SECRET_TOKEN));
+        }
+        if (lower.contains("://") && lower.indexOf('@') >= 0) {
+            masked = URL_USERINFO.matcher(masked).replaceAll(Matcher.quoteReplacement(SECRET_TOKEN + "@"));
+        }
+        if (lower.contains("bearer")) {
+            masked = SECRET_BEARER.matcher(masked).replaceAll(Matcher.quoteReplacement("Bearer " + SECRET_TOKEN));
+        }
+        if (containsAny(lower, "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "xox", "eyj", "sk-")) {
+            masked = SECRET_SHAPES.matcher(masked).replaceAll(Matcher.quoteReplacement(SECRET_TOKEN));
+        }
+        if (containsAny(lower, "key", "token", "secret", "auth", "pass", "pwd")) {
+            masked = SECRET_PAIR.matcher(masked)
+                    .replaceAll(match -> Matcher.quoteReplacement(match.group(1) + match.group(2) + SECRET_TOKEN));
+            masked = SECRET_GLUED.matcher(masked)
+                    .replaceAll(match -> Matcher.quoteReplacement(match.group(1) + match.group(2) + SECRET_TOKEN));
+        }
+        return masked;
+    }
+
+    private static boolean containsAny(String text, String... needles) {
+        for (String needle : needles) {
+            if (text.contains(needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static List<String> emailsIn(String text) {

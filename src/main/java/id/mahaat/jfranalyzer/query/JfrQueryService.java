@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.UnaryOperator;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -118,12 +119,13 @@ public class JfrQueryService {
             Boolean includeSensitive, String from, String to) {
         RecordingSource.Loaded loaded = open(jfrFilePath);
         TimeBound.Window window = resolveWindow(loaded.items(), fromMillis, toMillis, from, to);
+        RecordingIdentity identity = RecordingIdentity.from(loaded.items());
         return finish(loaded, eventsIn(loaded.items(), type, window.fromMillis(), window.toMillis(), limit, depth,
-                includeSensitive));
+                includeSensitive, line -> Redactor.redact(line, identity)));
     }
 
     private String eventsIn(IItemCollection recording, String type, Long fromMillis, Long toMillis, Integer limit,
-            Integer depth, Boolean includeSensitive) {
+            Integer depth, Boolean includeSensitive, UnaryOperator<String> redactor) {
         int resolvedLimit = bound(limit, DEFAULT_LIMIT, MAX_LIMIT, "limit");
         int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
         validateWindow(fromMillis, toMillis);
@@ -147,7 +149,7 @@ public class JfrQueryService {
                     continue;
                 }
                 long stamp = epoch == null ? 0L : epoch.longValue();
-                builder.append(formatEvent(typeId, stamp, item, itemFields, resolvedDepth, includeSensitive));
+                builder.append(formatEvent(typeId, stamp, item, itemFields, resolvedDepth, includeSensitive, redactor));
                 builder.append('\n');
                 emitted++;
             }
@@ -443,7 +445,7 @@ public class JfrQueryService {
     }
 
     private static String formatEvent(String typeId, long epochMillis, IItem item, List<FieldReader> itemFields, int depth,
-            Boolean includeSensitive) {
+            Boolean includeSensitive, UnaryOperator<String> redactor) {
         StringBuilder line = new StringBuilder();
         line.append(epochMillis);
         for (FieldReader reader : itemFields) {
@@ -453,7 +455,8 @@ public class JfrQueryService {
             }
             line.append(" | ").append(reader.name).append('=').append(rendered);
         }
-        return cap(line.toString(), MAX_EVENT_LINE);
+        // redact first: a cut line can hold half an address that no rule would recognise any more
+        return cap(redactor.apply(line.toString()), MAX_EVENT_LINE);
     }
 
     private static String renderField(String typeId, FieldReader reader, IItem item, int depth,
