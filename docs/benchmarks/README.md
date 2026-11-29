@@ -69,3 +69,4 @@ To add a scenario, add an entry to `scenarios.json` with an `id`, a `role`, the 
 | 2026-11-28 | main ee1d423 (all of #1–#6), and main-154 against main-156 | **31/31**, 28.4 s | [2026-11-28-rerun-latest.md](2026-11-28-rerun-latest.md) |
 | 2026-11-29 | the **holdout** suite (H01–H10) on main 1031875 | **4/17** (1 of 10 scenarios in full) | [2026-11-29-holdout-on-main.md](2026-11-29-holdout-on-main.md) |
 | 2026-11-29 | core and holdout on `jfr-shell` 0.30.0 and the JDK `jfr` tool, against the fork | fork 34/47, jfr-shell 21/47, jfr 11/47 | [2026-11-29-alternatives-jafar-and-jdk.md](2026-11-29-alternatives-jafar-and-jdk.md) |
+| 2026-11-29 | the holdout gaps closed in the fork (PRs #25, #26, #27) | holdout 4 → **12**/17, core 30/30, 93 tests | [2026-11-29-gaps-closed-live.md](2026-11-29-gaps-closed-live.md) |
