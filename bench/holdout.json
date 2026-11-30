@@ -63,15 +63,15 @@
   {
    "id": "H04",
    "group": "join",
-   "question": "Take the threads that held the StateDatabase monitor for more than 200 ms; how many of their socket reads took longer than 1 s?",
-   "ground_truth": "Six threads (worker-1, -5, -13, -14, -15, -21). worker-15: 4 slow reads, worker-21: 1, the other four: 0; 5 in total. All threads together have 701.",
-   "title": "Join across event types on the thread",
+   "question": "Take the threads that held the StateDatabase monitor for more than 200 ms; how many of their socket reads took longer than 1 s, and on which thread?",
+   "ground_truth": "Seven threads (ids 40, 46, 142, 318, 335, 504, 921) held the monitor for more than 200 ms. Joined by thread ID they did 2 socket reads over 1 s in total, both on thread 318 (all threads together: 701). Joined by NAME the answer is 5 (worker-15: 4, worker-21: 1), which is wrong: names are per-chunk labels that a pool reuses, and several threads share one (issue #24). The first version of this scenario had the by-name answer as its ground truth.",
+   "title": "Join across event types on the thread (by thread id)",
    "tool": "aggregate",
    "role": "mo-final",
-   "args": {"type": "jdk.SocketRead", "groupBy": "thread", "top": 10},
+   "args": {"type": "jdk.SocketRead", "groupBy": "thread", "where": "duration>1s and thread in events(org.krost.unidrive.StateDatabaseHold, heldNanos>200ms)", "top": 10},
    "checks": [
-    {"name": "DefaultDispatcher-worker-15: 4", "kind": "contains", "pattern": "DefaultDispatcher-worker-15\\D[^\\n]*(?<![\\d.])4(?![\\d.])|(?<![\\d.])4(?![\\d.])[^\\n]*DefaultDispatcher-worker-15\\b"},
-    {"name": "total 5, not 701", "kind": "contains", "pattern": "\\btotal\\b[^\\n]*(?<![\\d.])5(?![\\d.])"}
+    {"name": "thread 318 has 2 slow reads", "kind": "contains", "pattern": "(?<![\\d.])2(?![\\d.])[^\\n]*#318\\b|#318\\b[^\\n]*(?<![\\d.])2(?![\\d.])"},
+    {"name": "no other thread in the answer", "kind": "not_contains", "pattern": "#(?!318\\b)\\d+"}
    ]
   },
   {

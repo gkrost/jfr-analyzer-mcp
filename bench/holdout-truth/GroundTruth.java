@@ -27,6 +27,9 @@ public class GroundTruth {
         Map<String, Integer> writersOver50 = new TreeMap<>();
         Set<String> holdThreads = new TreeSet<>();
         Map<String, Integer> slowReadsPerThread = new TreeMap<>();
+        Map<Long, String> nameOfId = new TreeMap<>();
+        Set<Long> holdThreadIds = new TreeSet<>();
+        Map<Long, Integer> slowReadsPerId = new TreeMap<>();
         try (RecordingFile file = new RecordingFile(Path.of(args[0]))) {
             while (file.hasMoreEvents()) {
                 RecordedEvent event = file.readEvent();
@@ -37,6 +40,8 @@ public class GroundTruth {
                     readsPerHour.computeIfAbsent(event.getStartTime().getEpochSecond() / 3600, k -> new ArrayList<>()).add(ms);
                     if (ms > 1000) {
                         slowReadsPerThread.merge(thread(event), 1, Integer::sum);
+                        slowReadsPerId.merge(id(event), 1, Integer::sum);
+                        nameOfId.put(id(event), thread(event));
                     }
                 } else if (type.equals(HOLD)) {
                     double heldMs = event.getLong("heldNanos") / 1e6;
@@ -45,6 +50,7 @@ public class GroundTruth {
                     }
                     if (heldMs > 200) {
                         holdThreads.add(thread(event));
+                        holdThreadIds.add(id(event));
                     }
                 }
             }
@@ -68,6 +74,18 @@ public class GroundTruth {
             System.out.println("H04 " + thread + " socket reads > 1 s: " + slow);
         }
         System.out.println("H04 total on the threads with a hold > 200 ms: " + total);
+        // by thread id: a name is a label of a chunk, the id is the thread (issue #24)
+        int totalById = 0;
+        for (Long id : holdThreadIds) {
+            int slow = slowReadsPerId.getOrDefault(id, 0);
+            totalById += slow;
+            System.out.println("H04 by id " + id + " (" + nameOfId.getOrDefault(id, "-") + " in the JDK parser) socket reads > 1 s: " + slow);
+        }
+        System.out.println("H04 total by thread id: " + totalById + " on " + holdThreadIds.size() + " threads with a hold > 200 ms");
+    }
+
+    static long id(RecordedEvent event) {
+        return event.getThread() == null ? -1 : event.getThread().getJavaThreadId();
     }
 
     static String thread(RecordedEvent event) {

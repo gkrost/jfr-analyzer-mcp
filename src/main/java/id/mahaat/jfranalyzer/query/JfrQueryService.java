@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -136,6 +137,7 @@ public class JfrQueryService {
         int resolvedDepth = bound(depth, DEFAULT_DEPTH, MAX_DEPTH, "depth");
         validateWindow(fromMillis, toMillis);
         IItemCollection items = ofType(recording, type);
+        Where.Joins joins = new JoinResolver(recording, includeSensitive);
         StringBuilder builder = new StringBuilder();
         int emitted = 0;
         for (IItemIterable iterable : items) {
@@ -145,7 +147,7 @@ public class JfrQueryService {
             IType<IItem> itemType = iterable.getType();
             List<FieldReader> itemFields = readers(itemType);
             String typeId = itemType == null || itemType.getIdentifier() == null ? type : itemType.getIdentifier();
-            Predicate<IItem> filter = filterFor(where, itemFields, typeId, includeSensitive);
+            Predicate<IItem> filter = filterFor(where, itemFields, typeId, includeSensitive, joins);
             IMemberAccessor<IQuantity, IItem> startAccessor = JfrAttributes.START_TIME.getAccessor(itemType);
             for (IItem item : iterable) {
                 if (emitted >= resolvedLimit) {
@@ -222,11 +224,12 @@ public class JfrQueryService {
         validateWindow(fromMillis, toMillis);
         IItemCollection items = ofType(recording, type);
         Map<String, Group> groups = new HashMap<>();
+        Where.Joins joins = new JoinResolver(recording, includeSensitive);
         String weightUnit = null;
         for (IItemIterable iterable : items) {
             IType<IItem> itemType = iterable.getType();
             List<FieldReader> itemFields = readers(itemType);
-            Predicate<IItem> filter = filterFor(where, itemFields, type, includeSensitive);
+            Predicate<IItem> filter = filterFor(where, itemFields, type, includeSensitive, joins);
             FieldReader groupField = null;
             if (mode == GroupMode.FIELD) {
                 groupField = findReader(itemFields, groupFieldName);
@@ -373,9 +376,10 @@ public class JfrQueryService {
         SensitiveValues.rejectTimeseries(type, fieldName, includeSensitive);
         long bucketMillis = resolvedBucket * 1000L;
         Map<Long, Bucket> buckets = new TreeMap<>();
+        Where.Joins joins = new JoinResolver(recording, includeSensitive);
         for (IItemIterable iterable : items) {
             IType<IItem> itemType = iterable.getType();
-            Predicate<IItem> filter = filterFor(where, readers(itemType), type, includeSensitive);
+            Predicate<IItem> filter = filterFor(where, readers(itemType), type, includeSensitive, joins);
             FieldReader valueField = null;
             if (fieldName != null) {
                 valueField = findReader(readers(itemType), fieldName);
@@ -616,7 +620,9 @@ public class JfrQueryService {
         if (thread == null || thread.getThreadName() == null || thread.getThreadName().isBlank()) {
             return "(no thread)";
         }
-        return sanitize(thread.getThreadName());
+        // a name is a label of a chunk and a pool reuses it; the id is the thread (issue #24)
+        String name = sanitize(thread.getThreadName());
+        return thread.getThreadId() == null ? name : name + "#" + thread.getThreadId();
     }
 
     private static String fieldKey(String typeId, FieldReader reader, IItem item, int depth, Boolean includeSensitive) {
@@ -950,7 +956,8 @@ public class JfrQueryService {
     }
 
     /** The filter of a where clause for one event type; everything passes when there is none. */
-    private static Predicate<IItem> filterFor(Where where, List<FieldReader> fields, String typeId, Boolean includeSensitive) {
+    private static Predicate<IItem> filterFor(Where where, List<FieldReader> fields, String typeId, Boolean includeSensitive,
+            Where.Joins joins) {
         if (where == null) {
             return item -> true;
         }
@@ -968,7 +975,69 @@ public class JfrQueryService {
                 throw new QueryException("Field is sensitive; pass includeSensitive=true to filter on it: " + reader.name);
             }
             return new Where.Access(reader.name, reader::read);
-        }, value -> renderValue(value, 1));
+        }, value -> renderValue(value, 1), joins);
+    }
+
+    /**
+     * The semi-join of a where clause: the keys of a field in the events of another type. A thread is keyed by its thread
+     * id, because its name is a label of a chunk that a pool reuses; any other value by its text. The keys of one
+     * {@code in events(...)} are computed once per query.
+     */
+    private static final class JoinResolver implements Where.Joins {
+        private final IItemCollection recording;
+        private final Boolean includeSensitive;
+        private final Map<Object, Set<String>> cache = new IdentityHashMap<>();
+
+        private JoinResolver(IItemCollection recording, Boolean includeSensitive) {
+            this.recording = recording;
+            this.includeSensitive = includeSensitive;
+        }
+
+        @Override
+        public Set<String> keys(Object token, String type, Where condition, String field) {
+            Set<String> known = cache.get(token);
+            if (known == null) {
+                known = compute(type, condition, field);
+                cache.put(token, known);
+            }
+            return known;
+        }
+
+        private Set<String> compute(String type, Where condition, String field) {
+            Set<String> keys = new HashSet<>();
+            for (IItemIterable iterable : ofType(recording, type)) {
+                IType<IItem> itemType = iterable.getType();
+                List<FieldReader> fields = readers(itemType);
+                String typeId = itemType == null || itemType.getIdentifier() == null ? type : itemType.getIdentifier();
+                Predicate<IItem> filter = filterFor(condition, fields, typeId, includeSensitive, this);
+                String wanted = field.equals("thread") && findReader(fields, "thread") == null ? "eventThread" : field;
+                FieldReader reader = findReader(fields, wanted);
+                if (reader == null) {
+                    throw new QueryException("Unknown field in where: " + field + " is not a field of " + type);
+                }
+                if (SensitiveValues.withhold(typeId, reader.name, includeSensitive)) {
+                    throw new QueryException("Field is sensitive; pass includeSensitive=true to filter on it: " + reader.name);
+                }
+                for (IItem item : iterable) {
+                    if (!filter.test(item)) {
+                        continue;
+                    }
+                    Object value = reader.read(item);
+                    if (value != null) {
+                        keys.add(key(value));
+                    }
+                }
+            }
+            return keys;
+        }
+
+        @Override
+        public String key(Object value) {
+            if (value instanceof IMCThread thread) {
+                return thread.getThreadId() != null ? "thread#" + thread.getThreadId() : "name#" + thread.getThreadName();
+            }
+            return String.valueOf(renderValue(value, 1));
+        }
     }
 
     private static Set<String> numericContentIds() {

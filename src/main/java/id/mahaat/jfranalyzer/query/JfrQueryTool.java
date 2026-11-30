@@ -41,7 +41,7 @@ public class JfrQueryTool {
             String from,
             @ToolArg(name = "to", description = "Inclusive end: epoch millis, an ISO-8601 instant, or an offset such as +30m. A leading minus counts back from the end. Omit when using toMillis.", required = false)
             String to,
-            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread", required = false)
+            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread. field in events(type, condition) keeps the events whose field also occurs in the events of that type matching the condition (threads by id), for example thread in events(jdk.JavaMonitorEnter, duration>200ms)", required = false)
             String where) {
         String text = invoke(() -> queryService.events(jfrFilePath, type, fromMillis, toMillis, limit, depth,
                 includeSensitive, from, to, where));
@@ -71,7 +71,7 @@ public class JfrQueryTool {
             String includePrefixes,
             @ToolArg(name = "excludePrefixes", description = "Comma-separated type prefixes dropped when grouping stacks, for example org.krost", required = false)
             String excludePrefixes,
-            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread", required = false)
+            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread. field in events(type, condition) keeps the events whose field also occurs in the events of that type matching the condition (threads by id), for example thread in events(jdk.JavaMonitorEnter, duration>200ms)", required = false)
             String where) {
         return invoke(() -> queryService.aggregate(
                 jfrFilePath, type, groupBy, field, weightField, depth, top, fromMillis, toMillis, includeSensitive,
@@ -92,7 +92,7 @@ public class JfrQueryTool {
             String from,
             @ToolArg(name = "to", description = "Inclusive end: epoch millis, an ISO-8601 instant, or an offset such as +30m. A leading minus counts back from the end.", required = false)
             String to,
-            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread", required = false)
+            @ToolArg(name = "where", description = "Filter on event fields, for example duration>100ms and reader=false. Operators = != > >= < <= and ~ (regular expression); combine with and, or, not and parentheses. Time spans are milliseconds (units ns us ms s m h), sizes bytes (B KB MB GB); text in quotes. thread means eventThread. field in events(type, condition) keeps the events whose field also occurs in the events of that type matching the condition (threads by id), for example thread in events(jdk.JavaMonitorEnter, duration>200ms)", required = false)
             String where) {
         return invoke(() -> queryService.timeseries(jfrFilePath, type, bucketSeconds, field, fromMillis, toMillis,
                 includeSensitive, from, to, where));

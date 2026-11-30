@@ -1,8 +1,10 @@
 package id.mahaat.jfranalyzer.query;
 
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -17,17 +19,33 @@ import org.openjdk.jmc.common.unit.UnitLookup;
  * <pre>
  *   expr       := term (("or") term)*       and binds tighter than or, not tighter than and, parentheses group
  *   comparison := field op value            op is = != &gt; &gt;= &lt; &lt;= or ~ (regular expression, found anywhere in the text)
+ *              |  field in events(type [, expr])
  *   value      := "text" | 'text' | number[unit] | true | false | bareword
  * </pre>
  *
  * A time span is compared in milliseconds: a bare number is milliseconds, and ns, us, ms, s, m and h are understood.
  * A size is compared in bytes: B, KB, MB, GB (1024-based) are understood. Any other number takes no unit.
  * An event without the field never matches, except for {@code !=}.
+ *
+ * <p>{@code field in events(type, expr)} is a semi-join: it keeps the events whose value of {@code field} also occurs as
+ * the same field in the events of {@code type} that match {@code expr} (the whole recording, not the time window).
+ * Threads are compared by their thread id, not by name: a name is a label of a chunk and a pool reuses it.
  */
 final class Where {
 
     /** What the service knows about one field of one event type. */
     record Access(String name, Function<IItem, Object> read) {
+    }
+
+    /** What a join needs from the service: the keys of another event type, and how to key a value. */
+    interface Joins {
+        /** The keys of {@code field} in the events of {@code type} matching {@code condition} (null: all); cached by token. */
+        Set<String> keys(Object token, String type, Where condition, String field);
+
+        String key(Object value);
+    }
+
+    private record Context(Function<String, Access> resolve, Function<Object, String> text, Joins joins) {
     }
 
     private final Node root;
@@ -47,31 +65,49 @@ final class Where {
     }
 
     /** Compiles the filter for one event type; {@code resolve} returns null for a field the type does not have. */
-    Predicate<IItem> bind(Function<String, Access> resolve, Function<Object, String> text) {
-        return root.bind(resolve, text);
+    Predicate<IItem> bind(Function<String, Access> resolve, Function<Object, String> text, Joins joins) {
+        return root.bind(new Context(resolve, text, joins));
     }
 
     // ---- syntax tree
 
     private interface Node {
-        Predicate<IItem> bind(Function<String, Access> resolve, Function<Object, String> text);
+        Predicate<IItem> bind(Context context);
     }
 
     private record Or(Node left, Node right) implements Node {
-        public Predicate<IItem> bind(Function<String, Access> resolve, Function<Object, String> text) {
-            return left.bind(resolve, text).or(right.bind(resolve, text));
+        public Predicate<IItem> bind(Context context) {
+            return left.bind(context).or(right.bind(context));
         }
     }
 
     private record And(Node left, Node right) implements Node {
-        public Predicate<IItem> bind(Function<String, Access> resolve, Function<Object, String> text) {
-            return left.bind(resolve, text).and(right.bind(resolve, text));
+        public Predicate<IItem> bind(Context context) {
+            return left.bind(context).and(right.bind(context));
         }
     }
 
     private record Not(Node inner) implements Node {
-        public Predicate<IItem> bind(Function<String, Access> resolve, Function<Object, String> text) {
-            return inner.bind(resolve, text).negate();
+        public Predicate<IItem> bind(Context context) {
+            return inner.bind(context).negate();
+        }
+    }
+
+    /** field in events(type, condition) */
+    private record InEvents(String field, String type, Node condition) implements Node {
+        public Predicate<IItem> bind(Context context) {
+            Access access = context.resolve().apply(field);
+            if (access == null) {
+                throw new JfrQueryService.QueryException("Unknown field in where: " + field);
+            }
+            if (context.joins() == null) {
+                throw new JfrQueryService.QueryException("in events(...) is not available here");
+            }
+            Set<String> keys = context.joins().keys(this, type, condition == null ? null : new Where(condition), field);
+            return item -> {
+                Object value = access.read().apply(item);
+                return value != null && keys.contains(context.joins().key(value));
+            };
         }
     }
 
@@ -82,8 +118,8 @@ final class Where {
     }
 
     private record Comparison(String field, String op, Literal literal) implements Node {
-        public Predicate<IItem> bind(Function<String, Access> resolve, Function<Object, String> text) {
-            Access access = resolve.apply(field);
+        public Predicate<IItem> bind(Context context) {
+            Access access = context.resolve().apply(field);
             if (access == null) {
                 throw new JfrQueryService.QueryException("Unknown field in where: " + field);
             }
@@ -96,7 +132,7 @@ final class Where {
                 }
             }
             final Pattern pattern = regex;
-            return item -> evaluate(access.read().apply(item), text, pattern);
+            return item -> evaluate(access.read().apply(item), context.text(), pattern);
         }
 
         private boolean evaluate(Object value, Function<Object, String> text, Pattern pattern) {
@@ -242,9 +278,48 @@ final class Where {
             }
             String field = text.substring(start, position);
             skipSpace();
+            if (keyword("in")) {
+                return parseInEvents(field);
+            }
             String op = operator();
             skipSpace();
             return new Comparison(field, op, literal());
+        }
+
+        /** After "field in": events(type [, expr]) */
+        private Node parseInEvents(String field) {
+            skipSpace();
+            if (!text.regionMatches(true, position, "events", 0, 6)) {
+                throw error("events(type, condition) after in");
+            }
+            position += 6;
+            skipSpace();
+            if (peek() != '(') {
+                throw error("an opening parenthesis after events");
+            }
+            position++;
+            skipSpace();
+            int start = position;
+            while (position < text.length() && (Character.isLetterOrDigit(text.charAt(position))
+                    || text.charAt(position) == '_' || text.charAt(position) == '.' || text.charAt(position) == '$')) {
+                position++;
+            }
+            if (position == start) {
+                throw error("an event type");
+            }
+            String type = text.substring(start, position);
+            skipSpace();
+            Node condition = null;
+            if (peek() == ',') {
+                position++;
+                condition = parseOr();
+                skipSpace();
+            }
+            if (peek() != ')') {
+                throw error("a closing parenthesis after events(");
+            }
+            position++;
+            return new InEvents(field, type, condition);
         }
 
         private String operator() {
@@ -254,7 +329,7 @@ final class Where {
                     return candidate;
                 }
             }
-            throw error("an operator (= != > >= < <= ~)");
+            throw error("an operator (= != > >= < <= ~) or in events(...)");
         }
 
         private Literal literal() {
@@ -282,7 +357,7 @@ final class Where {
             if (raw.isEmpty()) {
                 throw error("a value");
             }
-            java.util.regex.Matcher number = NUMBER.matcher(raw);
+            Matcher number = NUMBER.matcher(raw);
             if (number.matches()) {
                 return new Literal(raw, false, Double.valueOf(number.group(1)), number.group(2));
             }

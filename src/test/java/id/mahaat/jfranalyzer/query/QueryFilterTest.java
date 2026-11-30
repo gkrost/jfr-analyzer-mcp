@@ -134,6 +134,50 @@ class QueryFilterTest {
         assertTrue(error.getMessage().contains("sensitive"), error.getMessage());
     }
 
+    private long countAll(String type, String where) {
+        String body = service.aggregate(FIXTURE, type, "all", null, null, null, null, null, null, null, null, null, null, null,
+                null, where);
+        List<String> rows = lines(body);
+        return rows.size() < 2 ? 0L : Long.parseLong(rows.get(1).split("\t")[0]);
+    }
+
+    @Test
+    void threadGroupsCarryTheThreadId() {
+        String body = service.aggregate(FIXTURE, "jdk.ExecutionSample", "thread", null, null, null, null, null, null);
+        List<String> rows = lines(body);
+        assertTrue(rows.size() > 1, body);
+        for (String row : rows.subList(1, rows.size())) {
+            String key = row.split("\t")[1];
+            assertTrue(key.matches(".+#\\d+"), key);
+        }
+    }
+
+    @Test
+    void inEventsJoinsAcrossEventTypesByThread() {
+        String samples = "jdk.ExecutionSample";
+        long all = countAll(samples, null);
+        long direct = countAll(samples, "thread~\"executor-thread-1\"");
+        assertTrue(direct > 0 && direct < all, direct + " of " + all);
+        // the same threads, found through another event type that those threads also have
+        String viaCpuLoad = "thread in events(jdk.ThreadCPULoad, thread~\"executor-thread-1\")";
+        assertEquals(direct, countAll(samples, viaCpuLoad));
+        assertEquals(direct, countAll(samples, "thread in events(" + samples + ", thread~\"executor-thread-1\")"));
+        assertEquals(all - direct, countAll(samples, "not " + viaCpuLoad));
+        // the condition narrows the other side: none of its events, and the join composes with the filters around it
+        assertEquals(0L, countAll(samples, "thread in events(jdk.ThreadCPULoad, user<0)"));
+        assertEquals(direct, countAll(samples, viaCpuLoad + " and thread~."));
+        assertEquals(0L, countAll(samples, viaCpuLoad + " and thread=\"no such thread\""));
+        // and from the other side
+        assertTrue(countAll("jdk.ThreadCPULoad", "thread in events(" + samples + ")") > 0);
+    }
+
+    @Test
+    void inEventsAnUnknownTypeOrFieldIsAQueryError() {
+        assertThrows(JfrQueryService.QueryException.class, () -> countAll("jdk.ExecutionSample", "thread in events(no.such.Type)"));
+        assertThrows(JfrQueryService.QueryException.class, () -> countAll("jdk.ExecutionSample", "nofield in events(" + TYPE + ")"));
+        assertThrows(JfrQueryService.QueryException.class, () -> countAll("jdk.ExecutionSample", "thread in events(" + TYPE + ", nofield>1)"));
+    }
+
     @Test
     void groupByAllIsListedInTheGroupByError() {
         JfrQueryService.QueryException error = assertThrows(JfrQueryService.QueryException.class, () ->
